@@ -8,6 +8,140 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **A Google Chat space the app couldn't be added to was never tried again.**
+  When Google refused to add Library Pulse to a chosen space (for example
+  because the signed-in account wasn't yet allowed to install the app), the
+  space was still saved, and later saves only added the app to _new_ spaces,
+  so fixing the cause on Google's side changed nothing until the space was
+  removed and chosen again. Every save of a Google Chat config now also
+  retries the chosen spaces that have no recorded membership (the add was
+  refused, or the app was removed from the space), and reports the result the
+  same way.
+- **Google Chat failures now say why.** The log line for a refused add or a
+  failed post carries Google's HTTP status, its `ErrorInfo.reason` (such as
+  `ACCESS_TOKEN_SCOPE_INSUFFICIENT`) and the start of its message; the line
+  for a failed app sign-in names the Workload Identity Federation pool
+  address and the service account it was built from, so an `invalid_target`
+  points at the setting to fix. Nothing logged is a token or an address.
+  The four `GCP_*` federation settings are also trimmed, so whitespace pasted
+  around a value can't corrupt the pool address.
+- **No way to sign in to Google again after the sign-in expired.** The plugin
+  restored "Connected as …" from its saved sign-in, which hides the Sign in with
+  Google button. When Google had expired or revoked that sign-in (Testing-mode
+  grants last 7 days), the space picker said to sign in again, but there was no
+  button to do it. Now, when the space list fails with `google_reauth_required`
+  for the sign-in saved in the plugin (in first-time setup, or the file's own
+  account when it's the same one), the plugin forgets that sign-in. The button
+  comes back with "Your Google sign-in has expired. Sign in with Google again."
+  under it. A file set up with someone else's account keeps your sign-in; it
+  recovers from the dashboard's "Google Chat disconnected" banner.
+- **"Upstream service error" when saving email or Google Chat.** Production had
+  run an early copy of migration 007 that lacked `configurations.gchat_timezone`
+  and `gchat_spaces.muted`, and every save from the current plugin named the
+  Google Chat columns, even for email and Slack, so each failed with PGRST204.
+  `database/migrations/008-google-chat-columns.sql` adds the two columns
+  (idempotent) and reloads PostgREST's schema cache; a save now names only the
+  columns of the destinations it involves, so email and Slack saves no longer
+  depend on Google Chat's. `database/schema.sql` now includes migrations 007
+  and 008.
+
+### Changed
+
+- **The Slack row in step 2 shows Slack's official mark**, replacing a
+  hand-drawn approximation. It's `SLA-Slack-icon-RGB.svg` from Slack's media
+  kit ("Logos"), byte for byte, embedded as an image so it can't be restyled.
+  It carries Slack's current colours (#E3066A, #00B3FF, #41B658, #FCC003),
+  which Slack's own developer site also uses. Slack's "Add to Slack" button
+  image, below it, still has the previous palette; that is Slack's published
+  asset and isn't modified.
+- **Slack's official "Add to Slack" button.** Connecting Slack installs the
+  Library Pulse app through Slack's OAuth install flow, and Slack's button for
+  that flow is "Add to Slack". ("Sign in with Slack" is Slack's separate OpenID
+  sign-in, and Slack doesn't allow its scopes in the same flow.)
+  - The button is Slack's own image, byte for byte (`add_to_slack.png` and
+    `@2x`), shown as Slack's SDKs show it: 139 × 40 with a 1x/2x srcset. It
+    is embedded because a plugin can't load images from other domains.
+  - It replaces "Connect to Slack" in setup, "Reconnect Slack" in the
+    @mention hint, and "Reconnect Slack" on the dashboard's "Slack
+    disconnected" banner.
+  - Slack's brand terms forbid changing the logo's colors, proportions or
+    transparency, so the image is never relabelled or faded. While
+    connecting, the button only disables; once connected, a separate status
+    button shows "Connected to …".
+- **Step 2 lists the destinations as a stacked list: Slack, Google Chat, Email.**
+  Each row shows its limit (up to 3 channels, 3 spaces, 5 addresses). The
+  Microsoft Teams "Coming soon" card is gone until Teams is fully built. The
+  Google Chat row uses Google's official Chat logo, embedded as a data URI
+  (Figma's plugin CSP allows `data:`). Step 4's title before a choice is now
+  "Add channels, spaces or addresses".
+- **Google sign-in uses Google's own "Sign in with Google" button**, built to
+  Google's sign-in branding guidelines, which app verification requires. It is
+  the HTML and CSS Google's button configurator generates (standard,
+  rectangular; light theme, dark theme in Figma's dark mode) with the type the
+  guidelines specify, Google Sans Medium 14/20, embedded as a 2 KB subset
+  (SIL Open Font License; the license travels in `ui.html`). It replaces
+  "Connect Google Chat" in setup and "Reconnect Google Chat" on the dashboard.
+  The button never carries other text: while signing in it only disables, and
+  once signed in a separate status button shows "Connected as …".
+- **The Google sign-in says which permissions to select.** Google's consent
+  screen gives each Chat permission its own checkbox and has no way to
+  pre-select them (granular consent), so before sign-in the plugin says to
+  select both and what each is for. If one is left unselected, the plugin and
+  the browser page both say how to retry.
+- **Backend grouped into 7 Vercel Functions (was 12).** The Hobby plan caps
+  Functions per deployment, and the backend had reached the cap. The OAuth
+  endpoints, the two Slack picker endpoints and the file resolver now share one
+  file each (`api/auth.js`, `api/slack.js`, `api/figma.js`), with `vercel.json`
+  rewriting every public path to its file. No URL changed; the handlers moved to
+  `lib/handlers/` unchanged.
+
+### Added
+
+- **Resend a confirmation email from the dashboard.** Every address that
+  hasn't confirmed yet has a **Resend** action next to its state
+  (`PUT /api/config { resendConfirmation }`, any editor of the file, the same
+  limit of three confirmation emails per address per day). Removing and
+  re-adding the address is no longer the only way.
+- **The dashboard says when something never happened, and keeps saying so.**
+  Each address now records the outcome of its last confirmation attempt
+  (`confirmation_sent_at` / `confirmation_error` on the entry), so an address
+  whose email never went out shows **Email not sent** (with the reason on
+  hover) instead of Pending, and a file where no confirmation could be sent
+  shows "The confirmation emails couldn't be sent" with the cause, not
+  "No one has confirmed yet". A Google Chat config's responses carry
+  `gchat_memberships` (whether the app is in each chosen space), and a space
+  the app isn't in shows "Library Pulse isn't in a space" with a **Retry**
+  that re-saves the same spaces, which adds the app again with the connected
+  Google account. Both replace a toast that was easy to miss, and both stay
+  until the state changes.
+- **The "Deliveries failing" banner says what kind of failure it was.** The
+  email service rejecting the server's credentials or sender address, or the
+  app failing to sign in to Google Chat (a server setting), is named as such,
+  so editors aren't told to check the addresses or the space when the fix is
+  on the server.
+- **Google Chat as a destination.** Step 2 gains a live Google Chat card. The user
+  signs in with Google from the plugin (scopes `chat.spaces.readonly`,
+  `chat.memberships.app`, `openid email`), picks up to three spaces they belong to,
+  and Library Pulse adds itself to those spaces; every publish is then posted in
+  them by the Library Pulse app itself, with the same facts as the Slack message
+  and the email. `@Library Pulse help`, `stop` and `start` work in a space, and
+  the dashboard shows "Google Chat disconnected" with a reconnect when Google
+  revokes the sign-in. Requires `database/migrations/007-google-chat.sql`, the
+  `GOOGLE_*` variables and either Workload Identity Federation (`GCP_*`) or a
+  service-account key.
+- **Email as a destination.** A file can now notify up to five email addresses
+  instead of Slack. Setup step 2 becomes "Choose where to get updates", and step 4
+  asks for channels or addresses accordingly. Addresses are validated as they
+  are typed, with a live `N/5` counter. Each address confirms by email before it
+  receives anything (double opt-in), every email has an unsubscribe link and
+  one-click unsubscribe headers, and the publish time is shown in the time zone
+  of the editor who saved the list. Any editor of the file can change the list.
+  Sent through Amazon SES. Requires `database/migrations/006-email-destination.sql`
+  and the `SES_*` / `EMAIL_*` environment variables. Existing Slack
+  configurations are unchanged.
+
+### Fixed
+
 - **"error (open-url) missing or invalid url field" on Connect Slack.** In the
   Figma desktop app the plugin iframe isn't a secure context, so
   `crypto.randomUUID()` is unavailable and the CSRF-state fallback produced a

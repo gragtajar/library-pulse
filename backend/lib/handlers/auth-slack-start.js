@@ -7,18 +7,17 @@
  * Returns: `{ url }` — the Slack authorize URL for the plugin to open.
  */
 
-import supabase from "../../lib/supabase.js";
-import { applyCors, withErrorHandling } from "../../lib/http.js";
-import { logger } from "../../lib/logger.js";
-import { assertFigmaUserId, assertUuid } from "../../lib/validators.js";
-import { ValidationError } from "../../lib/errors.js";
-
-const SCOPES = ["chat:write", "chat:write.public", "channels:read", "groups:read"].join(",");
+import supabase from "../supabase.js";
+import { applyCors, withErrorHandling } from "../http.js";
+import { logger } from "../logger.js";
+import { assertFigmaUserId, assertUuid } from "../validators.js";
+import { ValidationError } from "../errors.js";
+import { SLACK_OAUTH_SCOPE_PARAM } from "../slack-oauth.js";
 
 export default withErrorHandling(
   /**
-   * @param {import("../../lib/types.js").VercelRequest} req
-   * @param {import("../../lib/types.js").VercelResponse} res
+   * @param {import("../types.js").VercelRequest} req
+   * @param {import("../types.js").VercelResponse} res
    */
   async function handler(req, res) {
     if (applyCors(req, res)) return;
@@ -52,7 +51,7 @@ export default withErrorHandling(
     const redirectUri = `${envOrThrow("PUBLIC_URL")}/api/auth/slack-callback`;
     const url = new URL("https://slack.com/oauth/v2/authorize");
     url.searchParams.set("client_id", envOrThrow("SLACK_CLIENT_ID"));
-    url.searchParams.set("scope", SCOPES);
+    url.searchParams.set("scope", SLACK_OAUTH_SCOPE_PARAM);
     url.searchParams.set("redirect_uri", redirectUri);
     url.searchParams.set("state", state);
 
