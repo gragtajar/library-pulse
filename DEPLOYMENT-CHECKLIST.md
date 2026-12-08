@@ -23,6 +23,11 @@ Everything you need to do, in order, to go from code to a working plugin.
   - `chat:write.public`
   - `channels:read`
   - `groups:read`
+  - `users:read`
+  - `usergroups:read`
+
+  (Keep this list in sync with `backend/lib/slack-oauth.js`, which holds the scopes the backend requests.)
+
 - [ ] Go to **OAuth & Permissions → Redirect URLs**, add:
   ```
   https://YOUR-VERCEL-DOMAIN/api/auth/slack-callback

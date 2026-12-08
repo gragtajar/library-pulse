@@ -9,15 +9,51 @@
  */
 
 import { escapeSlack } from "./escape.js";
+import { detailsFor, REMOVED_NOTE } from "./asset-details.js";
 
 const MAX_ITEMS_DISPLAY = 20;
 const MAX_DESCRIPTION_CHARS = 1500;
+/** Items shown with a thumbnail, per message (each takes one of Slack's 50 blocks). */
+const MAX_THUMBNAILS = 10;
+/** Slack's section text limit is 3000 characters. */
+const MAX_SECTION_CHARS = 2900;
+
+/**
+ * Compose the team's custom note into mrkdwn: the free text is escapeSlack'd
+ * (so it can never ping or inject), then each picker-chosen mention has its
+ * "@label" occurrence swapped for the real Slack token — `<@U…>` for users,
+ * `<!subteam^S…>` for user groups. Labels are matched longest-first so
+ * "@design" never clobbers "@design-leads". A mention whose label was edited
+ * out of the text simply doesn't ping — graceful degradation, never an error.
+ *
+ * IDs are validated upstream (assertMentionList) — only well-formed U…/W…/S…
+ * ids ever reach the token templates, so the un-escaped tokens are safe.
+ *
+ * @param {string | null | undefined} text
+ * @param {Array<{ id: string, type: "user" | "usergroup", label: string }> | null | undefined} mentions
+ * @returns {string | null} mrkdwn, or null when there is no note
+ */
+export function composeCustomNote(text, mentions) {
+  if (typeof text !== "string" || text.trim().length === 0) return null;
+  let out = escapeSlack(text.trim());
+  const list = Array.isArray(mentions) ? [...mentions] : [];
+  list.sort((a, b) => (b.label?.length ?? 0) - (a.label?.length ?? 0));
+  for (const m of list) {
+    if (!m || typeof m.id !== "string" || typeof m.label !== "string") continue;
+    const token = m.type === "usergroup" ? `<!subteam^${m.id}>` : `<@${m.id}>`;
+    // The text was escaped, so search for the escaped form of "@label".
+    out = out.split(`@${escapeSlack(m.label)}`).join(token);
+  }
+  return out;
+}
 
 /**
  * @param {Record<string, any>} payload
  * @param {string} fileKey
+ * @param {{ text?: string | null, mentions?: Array<{ id: string, type: "user" | "usergroup", label: string }> } | null} [custom]
+ * @param {import("./asset-details.js").AssetIndex | null} [assets]  thumbnails and links (figma-assets.js)
  */
-export function buildSlackBlocks(payload, fileKey) {
+export function buildSlackBlocks(payload, fileKey, custom = null, assets = null) {
   // Figma's LIBRARY_PUBLISH payload only carries triggered_by.{id, handle} —
   // no email (verified against Figma's webhook docs). Prefer email in case
   // Figma ever adds it; otherwise the handle (display name) is what identifies
@@ -26,29 +62,28 @@ export function buildSlackBlocks(payload, fileKey) {
   const publisher = payload.triggered_by?.email || payload.triggered_by?.handle || "Unknown user";
   const description = typeof payload.description === "string" ? payload.description.trim() : "";
   const fileName = payload.file_name || "Untitled";
-  const timestamp = payload.timestamp
-    ? new Date(payload.timestamp).toLocaleString("en-US", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })
-    : "just now";
+  const timestamp = formatWhen(payload.timestamp);
   const figmaLink = `https://www.figma.com/file/${encodeURIComponent(payload.file_key || fileKey)}`;
 
+  /** @type {Array<{ label: string, kind: import("./asset-details.js").ItemKind, created: any[], modified: any[], deleted: any[] }>} */
   const categories = [
     {
       label: "Components",
+      kind: "component",
       created: payload.created_components || [],
       modified: payload.modified_components || [],
       deleted: payload.deleted_components || [],
     },
     {
       label: "Styles",
+      kind: "style",
       created: payload.created_styles || [],
       modified: payload.modified_styles || [],
       deleted: payload.deleted_styles || [],
     },
     {
       label: "Variables / Tokens",
+      kind: "variable",
       created: payload.created_variables || [],
       modified: payload.modified_variables || [],
       deleted: payload.deleted_variables || [],
@@ -69,11 +104,16 @@ export function buildSlackBlocks(payload, fileKey) {
   });
 
   // ── Publisher + timestamp ──
+  // `timestamp` is NOT escapeSlack'd: it is either the literal "just now" or a
+  // fully server-constructed `<!date^…>` token (see formatWhen) whose angle
+  // brackets are the point — Slack renders it in each viewer's own timezone.
+  // No user-controlled bytes flow into it (epoch is a number, fallback comes
+  // from toLocaleString of a parsed Date).
   blocks.push({
     type: "section",
     fields: [
       { type: "mrkdwn", text: `*Published by:*\n${escapeSlack(publisher)}` },
-      { type: "mrkdwn", text: `*When:*\n${escapeSlack(timestamp)}` },
+      { type: "mrkdwn", text: `*When:*\n${timestamp}` },
     ],
   });
 
@@ -96,27 +136,79 @@ export function buildSlackBlocks(payload, fileKey) {
     });
   }
 
+  // ── Team custom note (org-shared, set in the plugin; §custom-message) ──
+  const note = composeCustomNote(custom?.text, custom?.mentions);
+  if (note) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `💬 ${note}` },
+    });
+  }
+
   blocks.push({ type: "divider" });
 
   let hasAny = false;
+  let thumbnailsLeft = MAX_THUMBNAILS;
   for (const cat of categories) {
-    /** @type {string[]} */
-    const parts = [];
-    if (cat.created.length > 0)
-      parts.push(`➕ *Added (${cat.created.length}):*\n${fmtItems(cat.created)}`);
-    if (cat.modified.length > 0)
-      parts.push(`✏️ *Modified (${cat.modified.length}):*\n${fmtItems(cat.modified)}`);
-    if (cat.deleted.length > 0)
-      parts.push(`🗑️ *Removed (${cat.deleted.length}):*\n${fmtItems(cat.deleted)}`);
+    /** @type {Array<[string, string, any[], boolean]>} */
+    const lists = [
+      ["➕", "Added", cat.created, false],
+      ["✏️", "Modified", cat.modified, false],
+      ["🗑️", "Removed", cat.deleted, true],
+    ];
+    const present = lists.filter(([, , items]) => items.length > 0);
+    if (present.length === 0) continue;
+    hasAny = true;
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${cat.label}*` } });
 
-    if (parts.length > 0) {
-      hasAny = true;
-      blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${cat.label}*` } });
-      for (const part of parts) {
-        blocks.push({ type: "section", text: { type: "mrkdwn", text: part } });
+    for (const [emoji, label, items, removed] of present) {
+      // Removed items are gone from the library: no thumbnail, no link.
+      const entries = toEntries(items, cat.kind, removed ? null : assets);
+      const shown = entries.slice(0, MAX_ITEMS_DISPLAY);
+      const heading = `${emoji} *${label} (${entries.length}):*`;
+
+      /** @type {Entry[]} */
+      const withThumbnail = [];
+      /** @type {Entry[]} */
+      const plain = [];
+      for (const e of shown) {
+        if (e.thumbnail && thumbnailsLeft > 0) {
+          withThumbnail.push(e);
+          thumbnailsLeft--;
+        } else plain.push(e);
       }
-      blocks.push({ type: "divider" });
+      const hidden = entries.length - shown.length;
+
+      if (withThumbnail.length === 0) {
+        blocks.push({
+          type: "section",
+          text: { type: "mrkdwn", text: `${heading}\n${fmtEntries(plain, hidden)}` },
+        });
+      } else {
+        blocks.push({ type: "section", text: { type: "mrkdwn", text: heading } });
+        for (const e of withThumbnail) {
+          blocks.push({
+            type: "section",
+            text: { type: "mrkdwn", text: `• ${linked(e)}` },
+            accessory: {
+              type: "image",
+              image_url: /** @type {string} */ (e.thumbnail),
+              alt_text: e.name.slice(0, 200) || label,
+            },
+          });
+        }
+        if (plain.length > 0 || hidden > 0) {
+          blocks.push({
+            type: "section",
+            text: { type: "mrkdwn", text: fmtEntries(plain, hidden) },
+          });
+        }
+      }
+      if (removed) {
+        blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: REMOVED_NOTE }] });
+      }
     }
+    blocks.push({ type: "divider" });
   }
 
   if (!hasAny) {
@@ -140,22 +232,91 @@ export function buildSlackBlocks(payload, fileKey) {
 }
 
 /**
- * Format a list of changed items for Slack. Accepts `{ key, name }` objects
- * or plain strings; everything is `escapeSlack`'d before output.
+ * Render the publish time so each viewer sees it in their OWN timezone, via
+ * Slack's date token: `<!date^epoch^{date_short_pretty} at {time}|fallback>`.
+ * The fallback (required by Slack for older clients) is the UTC rendering the
+ * message used before this change. Missing/invalid timestamp → "just now".
+ *
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function formatWhen(raw) {
+  if (typeof raw !== "string" && typeof raw !== "number") return "just now";
+  const ms = new Date(raw).getTime();
+  if (!Number.isFinite(ms)) return "just now";
+  const epoch = Math.floor(ms / 1000);
+  const fallback = new Date(ms).toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  });
+  return `<!date^${epoch}^{date_short_pretty} at {time}|${fallback} UTC>`;
+}
+
+/**
+ * @typedef {{ name: string, link?: string, thumbnail?: string }} Entry
+ */
+
+/**
+ * Payload items as display entries: the name (unescaped), plus any link and
+ * thumbnail found for it. Accepts `{ key, name }` objects or plain strings.
  *
  * @param {Array<string | { name?: string, key?: string }>} items
+ * @param {import("./asset-details.js").ItemKind} kind
+ * @param {import("./asset-details.js").AssetIndex | null | undefined} assets
+ * @returns {Entry[]}
  */
-function fmtItems(items) {
-  const names = items
-    .map((item) => (typeof item === "string" ? item : item.name || item.key || ""))
-    .filter((n) => typeof n === "string" && n.length > 0)
-    .map(escapeSlack);
+function toEntries(items, kind, assets) {
+  /** @type {Entry[]} */
+  const out = [];
+  for (const item of items) {
+    const name = typeof item === "string" ? item : item?.name || item?.key || "";
+    if (typeof name !== "string" || name.length === 0) continue;
+    const d = detailsFor(assets, kind, item);
+    out.push({
+      name,
+      ...(d.link ? { link: d.link } : {}),
+      ...(d.thumbnail ? { thumbnail: d.thumbnail } : {}),
+    });
+  }
+  return out;
+}
 
-  const shown = names.slice(0, MAX_ITEMS_DISPLAY);
-  const rest = names.length - MAX_ITEMS_DISPLAY;
+/**
+ * An entry's name, escaped, as a link when it has one. `|` would end Slack's
+ * link label early, so it is shown as a similar-looking character there.
+ *
+ * @param {Entry} e
+ */
+function linked(e) {
+  const name = escapeSlack(e.name);
+  if (!e.link) return name;
+  return `<${e.link}|${name.replace(/\|/g, "∣")}>`;
+}
 
-  let result = shown.map((n) => `• ${n}`).join("\n");
-  if (rest > 0) result += `\n_…and ${rest} more_`;
+/**
+ * A bullet list of entries for one section, kept under Slack's 3000-character
+ * section limit; whatever doesn't fit joins the "…and N more" count.
+ *
+ * @param {Entry[]} entries
+ * @param {number} hidden  entries already left out
+ */
+function fmtEntries(entries, hidden) {
+  /** @type {string[]} */
+  const lines = [];
+  let length = 0;
+  let rest = hidden;
+  for (let i = 0; i < entries.length; i++) {
+    const line = `• ${linked(/** @type {Entry} */ (entries[i]))}`;
+    if (length + line.length + 1 > MAX_SECTION_CHARS - 40) {
+      rest += entries.length - i;
+      break;
+    }
+    lines.push(line);
+    length += line.length + 1;
+  }
+  let result = lines.join("\n");
+  if (rest > 0) result += `${result ? "\n" : ""}_…and ${rest} more_`;
   return result;
 }
 
