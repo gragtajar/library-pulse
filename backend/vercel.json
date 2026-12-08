@@ -2,9 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "functions": {
-    "api/**/*.js": {
-      "maxDuration": 15
-    }
+    "api/auth.js": { "maxDuration": 15 },
+    "api/config.js": { "maxDuration": 15 },
+    "api/email.js": { "maxDuration": 15 },
+    "api/figma.js": { "maxDuration": 15 },
+    "api/gchat.js": { "maxDuration": 15 },
+    "api/health.js": { "maxDuration": 15 },
+    "api/slack.js": { "maxDuration": 15 },
+    "api/webhook.js": { "maxDuration": 60 }
   },
   "routes": [
     { "src": "/api/auth/slack", "dest": "/api/auth.js?fn=slack-start" },

@@ -93,6 +93,10 @@ function seed(config) {
     ],
     notification_log: [],
   });
+  // These tests cover the direct send: a database without migration 009,
+  // where each event goes out on its own. The batched path, which uses the
+  // same delivery code, is covered in webhook-batching.test.js.
+  h.db.missingTables.add("publish_parts");
 }
 
 const EMAIL = {

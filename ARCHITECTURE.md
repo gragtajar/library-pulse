@@ -103,9 +103,15 @@ User publishes a library in Figma
    2. Backend looks up figma_webhooks by webhook_id
    3. Backend timing-safe-compares passcode header to stored value
    4. Backend derives an event_key from the payload
-   5. Backend INSERTs into webhook_events (UNIQUE) — duplicate → 200 OK, no-op
-   6. Backend SELECTs configurations WHERE figma_file_key = payload.file_key
+   5. Backend SELECTs configurations WHERE figma_file_key = payload.file_key
                                     AND is_active = true
+   6. Backend stores the event as one part of its publish in publish_parts
+      (part_key UNIQUE: a Figma retry → 200 OK "duplicate") and answers 200.
+      In waitUntil, after a 20 s quiet window, the invocation holding the
+      publish's newest part claims all its parts and merges them, so Figma's
+      separate per-asset-type events go out as ONE message
+      (lib/publish-batch.js, migration 009; without 009, each event is sent
+      on its own)
    7. For each config, by destination:
       Slack
       a. Decrypt the Slack bot_token
@@ -121,7 +127,8 @@ User publishes a library in Figma
          unsubscribe link, and SendEmail through Amazon SES, one recipient
          per call (concurrency capped at 4)
       d. INSERT result into notification_log
-   8. Return { status: "processed", results: [...] }
+   8. Figma already got { status: "accepted" } in step 6. Without migration
+      009, the response waits for step 7: { status: "processed", results }
 ```
 
 Configuration is **org-shared per file**: there is one config and one webhook per file, registered by the original setter with their own Figma token (`config.js` → `ensureWebhook`). Step 6 finds the file's single active config. Slack revocation detected in step 7 flips the config's `delivery_status` so the plugin shows a "reconnect" banner.
