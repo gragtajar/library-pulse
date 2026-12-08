@@ -94,21 +94,33 @@ export async function addAppToSpace(accessToken, spaceName) {
 }
 
 /**
- * Post a text message as the app. `requestId` is derived from the event and
+ * Post a message (text, and optionally cards) as the app. `requestId` is derived from the event and
  * the space, so a retried send after a partial failure can't post twice
  * (messages.create: "Specifying a request ID makes the request idempotent").
  *
+ * The text is always read as Chat markup (`*bold*`, `<url|label>`), which is
+ * what gchat-message.js writes. Without `markupSyntax`, Google applies the
+ * app's default, and "Newly created Chat apps default to Markdown", where
+ * `*text*` is italic and links are `[label](url)`
+ * (developers.google.com/workspace/chat/format-messages).
+ *
  * @param {string} appToken   the app's token (chat.bot)
  * @param {string} spaceName  "spaces/…"
- * @param {string} text
+ * @param {string | { text: string, cardsV2?: Array<{ cardId: string, card: Record<string, any> }> }} message
  * @param {string} idempotencyKey
  * @returns {Promise<{ name: string }>}
  */
-export async function postMessage(appToken, spaceName, text, idempotencyKey) {
+export async function postMessage(appToken, spaceName, message, idempotencyKey) {
   assertSpaceName(spaceName);
   const url = new URL(`${CHAT_API}/${spaceName}/messages`);
   url.searchParams.set("requestId", uuidFrom(idempotencyKey));
-  const data = await chatRequest(appToken, "POST", url.toString(), { text });
+  const { text, cardsV2 } = typeof message === "string" ? { text: message, cardsV2: [] } : message;
+  const body = {
+    text,
+    markupSyntax: "MARKUP_SYNTAX_CHAT",
+    ...(cardsV2 && cardsV2.length > 0 ? { cardsV2 } : {}),
+  };
+  const data = await chatRequest(appToken, "POST", url.toString(), body);
   return { name: typeof data.name === "string" ? data.name : "" };
 }
 

@@ -22,7 +22,7 @@ import { hasSentEmailDelivery } from "./idempotency.js";
 import { addAppToSpace, ChatApiError, postMessage } from "./google-chat.js";
 import { AppAuthError, getAppAccessToken } from "./google-app-auth.js";
 import { userAccessToken } from "./google-installations.js";
-import { buildChatText } from "./gchat-message.js";
+import { buildChatCards, buildChatText } from "./gchat-message.js";
 import { UpstreamError } from "./errors.js";
 
 /** @typedef {{ name: string, display_name?: string }} ConfigSpace */
@@ -195,10 +195,11 @@ async function rememberSpace(space, patch) {
  * Post one publish update to every chosen space that hasn't received this
  * event yet, skipping spaces the app was removed from or that asked to stop.
  *
- * @param {{ config: ChatConfig, payload: Record<string, any>, fileKey: string, eventKey: string }} args
+ * @param {{ config: ChatConfig, payload: Record<string, any>, fileKey: string, eventKey: string, assets?: import("./asset-details.js").AssetIndex | null }} args
+ *   `assets`: item thumbnails and links (figma-assets.js).
  * @returns {Promise<{ sent: number, failed: number, skipped: number, total: number, errorCodes: string[] }>}
  */
-export async function sendPublishChats({ config, payload, fileKey, eventKey }) {
+export async function sendPublishChats({ config, payload, fileKey, eventKey, assets = null }) {
   const spaces = normalizeSpaceList(config.gchat_spaces);
   const total = spaces.length;
   if (total === 0) {
@@ -252,11 +253,19 @@ export async function sendPublishChats({ config, payload, fileKey, eventKey }) {
   const text = buildChatText(payload, fileKey, {
     note: config.custom_message ?? null,
     timezone: config.gchat_timezone ?? null,
+    assets,
   });
+  const cardsV2 = buildChatCards(payload, assets);
 
   for (const space of pending) {
     try {
-      await postMessage(appToken, space.name, text, `${eventKey}:${config.id}:${space.name}`);
+      await postWithPreview(
+        appToken,
+        space.name,
+        text,
+        cardsV2,
+        `${eventKey}:${config.id}:${space.name}`,
+      );
       await logDelivery(config, fileKey, eventKey, space.name, null);
       sent++;
     } catch (err) {
@@ -278,6 +287,29 @@ export async function sendPublishChats({ config, payload, fileKey, eventKey }) {
   }
 
   return { sent, failed, skipped, total, errorCodes };
+}
+
+/**
+ * Post the update with its preview card; if Chat refuses the card (a 400, for
+ * example an image it can't use), post the text alone. The text carries every
+ * item and link, so nothing is lost. The retry has its own request ID, since
+ * Chat answers a repeated requestId with the message it already has.
+ *
+ * @param {string} appToken
+ * @param {string} spaceName
+ * @param {string} text
+ * @param {Array<{ cardId: string, card: Record<string, any> }>} cardsV2
+ * @param {string} idempotencyKey
+ */
+async function postWithPreview(appToken, spaceName, text, cardsV2, idempotencyKey) {
+  if (cardsV2.length === 0) return postMessage(appToken, spaceName, { text }, idempotencyKey);
+  try {
+    return await postMessage(appToken, spaceName, { text, cardsV2 }, idempotencyKey);
+  } catch (err) {
+    if (!(err instanceof ChatApiError) || err.status !== 400) throw err;
+    logger.warn("gchat_card_refused", { space: spaceName, ...chatErrorFields(err) });
+    return postMessage(appToken, spaceName, { text }, `${idempotencyKey}:text`);
+  }
 }
 
 /**
