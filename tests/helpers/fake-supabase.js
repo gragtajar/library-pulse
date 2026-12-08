@@ -2,7 +2,7 @@
 /**
  * A small in-memory stand-in for the slice of the Supabase query builder the
  * backend uses: `from().select/insert/update/upsert/delete` with
- * `eq / in / not / is / gt / gte / order / limit`, awaited directly or finished with
+ * `eq / in / not / is / gt / gte / lt / order / limit`, awaited directly or finished with
  * `single()` / `maybeSingle()`. Rows live in plain arrays so a test can seed
  * them and assert on them afterwards.
  *
@@ -12,6 +12,9 @@
  * `db.columns[table]`, when set, lists the columns that table has; a write
  * naming any other column fails the way PostgREST does (PGRST204), so a test
  * can run against a database that is missing a migration.
+ *
+ * `db.missingTables`, when it names a table, makes every query on it fail the
+ * way PostgREST does for a table that does not exist (PGRST205).
  */
 
 /**
@@ -23,6 +26,7 @@
  *   failCounts: boolean,
  *   failUpdates: boolean,
  *   columns: Record<string, Set<string>>,
+ *   missingTables: Set<string>,
  *   from: (name: string) => FakeQuery,
  *   reset: (tables?: Record<string, Row[]>) => void,
  * }} FakeSupabase
@@ -139,6 +143,15 @@ class FakeQuery {
   }
 
   /**
+   * @param {string} column
+   * @param {string} value
+   */
+  lt(column, value) {
+    this.filters.push((r) => String(r[column]) < value);
+    return this;
+  }
+
+  /**
    * `is` compares with null/true/false (PostgREST's IS).
    * @param {string} column
    * @param {unknown} value
@@ -194,6 +207,16 @@ class FakeQuery {
   /** @returns {Promise<{ data: Row[] | null, error: FakeError | null, count?: number | null }>} */
   async run() {
     const payload = this.payload ?? {};
+
+    if (this.db.missingTables.has(this.table)) {
+      return {
+        data: null,
+        error: {
+          code: "PGRST205",
+          message: `Could not find the table 'public.${this.table}' in the schema cache`,
+        },
+      };
+    }
 
     const known = this.db.columns[this.table];
     if (known && (this.op === "insert" || this.op === "update" || this.op === "upsert")) {
@@ -258,10 +281,15 @@ export function createFakeSupabase(tables = {}) {
   const db = {
     tables,
     // Columns with a UNIQUE constraint the handlers rely on.
-    unique: { configurations: "figma_file_key", webhook_events: "event_key" },
+    unique: {
+      configurations: "figma_file_key",
+      webhook_events: "event_key",
+      publish_parts: "part_key",
+    },
     failCounts: false,
     failUpdates: false,
     columns: {},
+    missingTables: new Set(),
     from(name) {
       if (!db.tables[name]) db.tables[name] = [];
       return new FakeQuery(name, /** @type {Row[]} */ (db.tables[name]), db);
@@ -271,6 +299,7 @@ export function createFakeSupabase(tables = {}) {
       db.failCounts = false;
       db.failUpdates = false;
       db.columns = {};
+      db.missingTables = new Set();
     },
   };
   return db;

@@ -150,6 +150,8 @@ Only needed for the **Google Chat** destination. Users sign in with Google from 
 
 Apply `database/migrations/007-google-chat.sql` and `database/migrations/008-google-chat-columns.sql` if your database predates them (008 adds two columns that an early copy of 007 lacked; it is safe to run either way).
 
+Apply `database/migrations/009-publish-parts.sql` so one publish sends one message (see [When a library is published](#when-a-library-is-published)). It is safe to re-run.
+
 ### 6. Deploy the Backend
 
 1. Install the Vercel CLI:
@@ -242,6 +244,7 @@ If the file already has a config, anyone with edit access sees the same **shared
 
 1. Figma fires a `LIBRARY_PUBLISH` webhook event for that file.
 2. The backend verifies the passcode (bound to the specific webhook and its file), then looks up the file's single active configuration.
+   - Figma can send one publish as several events (one per asset type: components, styles, variables; and more for very large publishes). The backend stores each part, answers Figma, and waits until no new part has arrived for 20 seconds; then it sends **one message** for the whole publish. So a message arrives about 20 seconds after the publish. The parts' details are erased once the message is sent. This needs `database/migrations/009-publish-parts.sql`; without it, each event is sent on its own.
 3. **Slack config:** it decrypts the stored Slack bot token and posts a rich Block Kit message to the configured channels (de-duplicated per channel so retries never double-post). The team's custom message — with real `@` mentions for picker-chosen people/groups — is included; publish times render in **each viewer's own timezone** (Slack date token). If Slack rejects the token, the config is flagged so the plugin shows a "Slack disconnected" banner with Slack's Add to Slack button.
 4. **Email config:** it sends one email per **confirmed** address through Amazon SES (de-duplicated per recipient, so a retry never emails anyone twice). The publish time is shown in the time zone saved with the address list. Every email has an unsubscribe link and one-click unsubscribe headers. If sends fail, the config is flagged so the plugin shows a "Deliveries failing" banner, which says whether the cause is the server's email setup (its credentials or sender address) or the addresses.
 5. **Google Chat config:** it posts the update in each chosen space as the Library Pulse app (de-duplicated per space, so a retry never posts twice). Spaces that removed the app, or were paused with `@Library Pulse stop`, are skipped. The publish time is shown in the time zone saved with the spaces. If posts fail, the config is flagged so the plugin shows a "Deliveries failing" banner, which says whether the app couldn't sign in to Google Chat (a server setting) or couldn't post to a space.

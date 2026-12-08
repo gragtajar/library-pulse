@@ -54,8 +54,13 @@ function functionFiles() {
     );
 }
 
+const vercelJson = JSON.parse(readFileSync(join(BACKEND, "vercel.json"), "utf8"));
+
 /** @type {{ src: string, dest: string }[]} */
-const routes = JSON.parse(readFileSync(join(BACKEND, "vercel.json"), "utf8")).routes;
+const routes = vercelJson.routes;
+
+/** @type {Record<string, { maxDuration?: number }>} */
+const functionSettings = vercelJson.functions ?? {};
 
 /** @param {string} dest */
 function splitDest(dest) {
@@ -81,6 +86,22 @@ describe("Vercel deployment shape", () => {
   it("routes every function, and only functions that exist", () => {
     const dests = new Set(routes.map((r) => splitDest(r.dest).file));
     expect([...dests].sort()).toEqual([...files].sort());
+  });
+
+  // Each function is listed by its own path, with no overlapping globs, so
+  // which entry applies is never in doubt. The webhook waits for the rest of a
+  // split publish after answering Figma (lib/publish-batch.js), inside
+  // waitUntil, which "will have the same timeout as the function itself"
+  // (vercel.com/docs/functions/functions-api-reference/vercel-functions-package).
+  it("sets a time limit for every function, and the webhook's covers its wait", async () => {
+    expect(Object.keys(functionSettings).sort()).toEqual([...files].sort());
+    for (const [file, settings] of Object.entries(functionSettings)) {
+      expect(settings.maxDuration, file).toBeGreaterThan(0);
+    }
+    const { QUIET_WINDOW_MS } = await import(join(BACKEND, "lib/publish-batch.js"));
+    const webhookSeconds = /** @type {number} */ (functionSettings["api/webhook.js"]?.maxDuration);
+    // The wait, plus room to send: posts time out at 8 s each, in parallel batches.
+    expect(webhookSeconds).toBeGreaterThanOrEqual(QUIET_WINDOW_MS / 1000 + 30);
   });
 
   it("names a handler the grouped function actually has", async () => {

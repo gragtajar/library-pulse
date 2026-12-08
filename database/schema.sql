@@ -213,6 +213,28 @@ CREATE TABLE webhook_events (
 CREATE INDEX idx_webhook_events_received ON webhook_events(received_at);
 
 -- ────────────────────────────────────────────────
+-- 9. Publish parts — one message per library publish (migration 009)
+-- ────────────────────────────────────────────────
+-- Figma can split one publish into several LIBRARY_PUBLISH events; the webhook
+-- stores each part, and the last part's invocation sends one message for all
+-- (backend/lib/publish-batch.js). payload is set to NULL once sent.
+CREATE TABLE publish_parts (
+  id              BIGSERIAL PRIMARY KEY,
+  part_key        TEXT NOT NULL UNIQUE,        -- deriveEventKey(part): Figma retries collapse
+  figma_file_key  TEXT NOT NULL,
+  webhook_id      TEXT NOT NULL,
+  publisher_id    TEXT NOT NULL DEFAULT '',    -- triggered_by.id
+  payload         JSONB,                       -- the part, passcode removed; NULL once sent
+  received_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  batch_key       TEXT,                        -- set by the invocation that sent it
+  claimed_at      TIMESTAMPTZ
+);
+CREATE INDEX idx_publish_parts_group ON publish_parts (figma_file_key, webhook_id, publisher_id, received_at)
+  WHERE batch_key IS NULL;
+CREATE INDEX idx_publish_parts_received ON publish_parts (received_at);
+CREATE INDEX idx_publish_parts_batch ON publish_parts (batch_key);
+
+-- ────────────────────────────────────────────────
 -- Indexes
 -- ────────────────────────────────────────────────
 CREATE INDEX idx_configs_file_key   ON configurations(figma_file_key);
@@ -253,6 +275,7 @@ ALTER TABLE webhook_events      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE slack_directory_cache ENABLE ROW LEVEL SECURITY;
 ALTER TABLE google_installations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gchat_spaces        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE publish_parts       ENABLE ROW LEVEL SECURITY;
 
 -- The backend connects with the service_role key → full access.
 CREATE POLICY srv_all ON slack_installations FOR ALL USING (TRUE) WITH CHECK (TRUE);
@@ -265,6 +288,7 @@ CREATE POLICY srv_all ON webhook_events      FOR ALL USING (TRUE) WITH CHECK (TR
 CREATE POLICY srv_all ON slack_directory_cache FOR ALL USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY srv_all ON google_installations FOR ALL USING (TRUE) WITH CHECK (TRUE);
 CREATE POLICY srv_all ON gchat_spaces        FOR ALL USING (TRUE) WITH CHECK (TRUE);
+CREATE POLICY srv_all ON publish_parts       FOR ALL USING (TRUE) WITH CHECK (TRUE);
 
 -- ────────────────────────────────────────────────
 -- Cron jobs (Supabase pg_cron). Uncomment after extension is enabled.
