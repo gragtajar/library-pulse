@@ -78,11 +78,16 @@ You already have this (rajatg@lambdatest.com). Make sure you have a **Profession
 ### 3.2 Set permissions
 
 1. In the left sidebar, click **OAuth & Permissions**.
-2. Scroll down to **Bot Token Scopes** and add these four scopes:
+2. Scroll down to **Bot Token Scopes** and add these six scopes:
    - `chat:write` — post messages
    - `chat:write.public` — post to any public channel without being invited
-   - `channels:read` — list public channels (for future channel picker)
+   - `channels:read` — list public channels for the channel picker
    - `groups:read` — list private channels the bot is in
+   - `users:read` — list workspace members for the @mention picker
+   - `usergroups:read` — list user groups for the @mention picker
+
+   (Keep this list in sync with `backend/lib/slack-oauth.js`, which holds the scopes the backend requests.)
+
 3. Scroll up to **Redirect URLs** and add:
    ```
    https://library-pulse.vercel.app/api/auth/slack-callback

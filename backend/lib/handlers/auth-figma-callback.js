@@ -6,20 +6,21 @@
  * Exchanges the code for access + refresh tokens and stores them encrypted.
  */
 
-import { encrypt } from "../../lib/encryption.js";
-import supabase from "../../lib/supabase.js";
-import { logger } from "../../lib/logger.js";
-import { renderResultPage } from "../../lib/oauth-result-page.js";
-import { claimAuthSession, finalizeAuthSession } from "../../lib/auth-session.js";
-import { mintSession } from "../../lib/session.js";
-import { assertUuid } from "../../lib/validators.js";
-import { fetchWithTimeout, withErrorHandling } from "../../lib/http.js";
-import { UpstreamError, ValidationError } from "../../lib/errors.js";
+import { encrypt } from "../encryption.js";
+import supabase from "../supabase.js";
+import { logger } from "../logger.js";
+import { renderResultPage } from "../oauth-result-page.js";
+import { claimAuthSession, finalizeAuthSession } from "../auth-session.js";
+import { mintSession } from "../session.js";
+import { assertUuid } from "../validators.js";
+import { fetchWithTimeout, withErrorHandling } from "../http.js";
+import { UpstreamError, ValidationError } from "../errors.js";
+import { FIGMA_OAUTH_SCOPES } from "../figma-oauth.js";
 
 export default withErrorHandling(
   /**
-   * @param {import("../../lib/types.js").VercelRequest} req
-   * @param {import("../../lib/types.js").VercelResponse} res
+   * @param {import("../types.js").VercelRequest} req
+   * @param {import("../types.js").VercelResponse} res
    */
   async function handler(req, res) {
     if (req.method !== "GET") {
@@ -89,6 +90,12 @@ export default withErrorHandling(
         access_token_enc: encrypt(accessToken),
         refresh_token_enc: typeof refreshToken === "string" ? encrypt(refreshToken) : null,
         expires_at: expiresAt,
+        // Record what was granted so the file-access probe knows whether this
+        // token carries webhooks:read (falls back to what we requested).
+        scopes:
+          typeof tokenData.scope === "string" && tokenData.scope
+            ? tokenData.scope
+            : FIGMA_OAUTH_SCOPES,
       },
       { onConflict: "figma_user_id" },
     );
@@ -101,6 +108,14 @@ export default withErrorHandling(
         message: "Failed to save Figma credentials.",
       });
     }
+
+    // Reconnecting Figma clears a prior figma_revoked flag on this setter's
+    // configs (§6c). Best-effort — never blocks the callback.
+    await supabase
+      .from("configurations")
+      .update({ delivery_status: "ok", last_delivery_error: null })
+      .eq("created_by", figmaUserId)
+      .eq("delivery_status", "figma_revoked");
 
     // Mint a signed session token bound to this verified Figma user. The
     // plugin polls auth-status, receives it in result_data, and sends it as a

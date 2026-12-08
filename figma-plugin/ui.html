@@ -22,40 +22,81 @@
         color: var(--figma-color-text, #333);
         background: var(--figma-color-bg, #fff);
         line-height: 1.5;
-        padding: 16px;
-        overflow-y: auto;
+        /* Fixed-size plugin window: pin header + footer, scroll only the middle. */
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      /* ── Semantic color tokens ──
+         Single source for every color that isn't a --figma-color-* variable.
+         Light values are GitHub-Primer-derived (the palette this UI always
+         used); .figma-dark overrides keep the same semantics legible on
+         Figma's dark theme (themeColors: true adds that class on <html>). */
+      :root {
+        --lp-success-bg: #dafbe1;
+        --lp-success-fg: #116329;
+        --lp-warning-bg: #fff8c5;
+        --lp-warning-fg: #4d2d00;
+        --lp-amber: #9a6700;
+        --lp-danger: #cf222e;
+        --lp-danger-bg: #ffebe9;
+        --lp-banner-desc: #57606a;
+        --lp-selected-tint: rgba(13, 153, 255, 0.06);
+        --lp-shadow: rgba(0, 0, 0, 0.12);
+        --lp-mono: "SF Mono", SFMono-Regular, Consolas, monospace;
+        --lp-mention-bg: rgba(13, 153, 255, 0.16);
+        --lp-mention-ring: rgba(13, 153, 255, 0.4);
+      }
+      .figma-dark {
+        --lp-success-bg: rgba(63, 185, 80, 0.18);
+        --lp-success-fg: #3fb950;
+        --lp-warning-bg: rgba(187, 128, 9, 0.18);
+        --lp-warning-fg: #d4a72c;
+        --lp-amber: #d4a72c;
+        --lp-danger: #ff8182;
+        --lp-danger-bg: rgba(207, 34, 46, 0.18);
+        --lp-banner-desc: var(--figma-color-text-secondary, #a0a0a0);
+        --lp-selected-tint: rgba(13, 153, 255, 0.15);
+        --lp-shadow: rgba(0, 0, 0, 0.5);
+        --lp-mention-bg: rgba(12, 140, 233, 0.32);
+        --lp-mention-ring: rgba(12, 140, 233, 0.65);
+      }
+
+      /* ── Keyboard focus ──
+         One visible focus treatment for everything the input rule doesn't
+         already cover. Outline (not box-shadow) so it survives any button
+         fill, with an offset gap so blue-on-blue stays visible. */
+      :is(
+        textarea,
+        .btn,
+        .btn-link,
+        .channel-pill .remove,
+        .dest-option,
+        .slack-add-button
+      ):focus-visible {
+        outline: 2px solid var(--figma-color-bg-brand, #0d99ff);
+        outline-offset: 1px;
       }
 
       /* ── Typography ── */
-      h1 {
-        font-size: 16px;
-        font-weight: 700;
-        margin-bottom: 4px;
-      }
-      h2 {
-        font-size: 13px;
-        font-weight: 600;
-        margin-bottom: 8px;
-        color: var(--figma-color-text, #333);
-      }
       .subtitle {
         font-size: 11px;
-        color: var(--figma-color-text-secondary, #999);
+        color: var(--figma-color-text-secondary, #666);
         margin-bottom: 20px;
       }
-
-      /* ── Sections ── */
-      .section {
-        margin-bottom: 20px;
-      }
-      .section-header {
+      /* Dashboard's first line: the file's status badge sits beside the
+         subtitle (Figma's own window title bar already names the plugin). */
+      .dash-heading {
         display: flex;
         align-items: center;
+        justify-content: space-between;
         gap: 8px;
-        margin-bottom: 10px;
+        margin-bottom: 20px;
       }
-      .section-header .icon {
-        font-size: 16px;
+      .dash-heading .subtitle {
+        margin-bottom: 0;
       }
 
       /* ── Cards ── */
@@ -63,8 +104,8 @@
         background: var(--figma-color-bg-secondary, #f5f5f5);
         border: 1px solid var(--figma-color-border, #e5e5e5);
         border-radius: 8px;
-        padding: 14px;
-        margin-bottom: 10px;
+        padding: 16px;
+        margin-bottom: 12px;
       }
 
       /* ── Status badges ── */
@@ -75,19 +116,28 @@
         font-size: 11px;
         font-weight: 500;
         padding: 3px 8px;
-        border-radius: 10px;
+        /* Pill family (badges + chips) shares one radius; controls are 6px,
+           cards 8px. */
+        border-radius: 999px;
       }
       .badge-success {
-        background: #dafbe1;
-        color: #116329;
+        background: var(--lp-success-bg);
+        color: var(--lp-success-fg);
       }
       .badge-warning {
-        background: #fff8c5;
-        color: #4d2d00;
+        background: var(--lp-warning-bg);
+        color: var(--lp-warning-fg);
       }
+      .badge-danger {
+        background: var(--lp-danger-bg);
+        color: var(--lp-danger);
+      }
+      /* A state that needs no attention (e.g. an unsubscribed address):
+         outlined, so it stays visible on the card's secondary surface. */
       .badge-neutral {
-        background: #eaeef2;
-        color: #57606a;
+        background: transparent;
+        box-shadow: inset 0 0 0 1px var(--figma-color-border, #c9c9c9);
+        color: var(--figma-color-text-secondary, #666);
       }
 
       /* ── Buttons ── */
@@ -108,15 +158,25 @@
           opacity 0.15s;
       }
       .btn:disabled {
-        opacity: 0.5;
         cursor: not-allowed;
       }
       .btn-primary {
-        background: var(--figma-color-bg-brand, #0d99ff);
+        background: var(--figma-color-bg-brand, #0b87e0);
         color: #fff;
+        font-weight: 600;
+      }
+      /* Locked, not broken: full-strength disabled surface with quiet text
+         instead of a half-transparent ghost of the enabled button. */
+      .btn-primary:disabled,
+      .btn-secondary:disabled {
+        background: var(--figma-color-bg-disabled, #e6e6e6);
+        border-color: transparent;
+        color: var(--figma-color-text-disabled, #8c8c8c);
       }
       .btn-primary:hover:not(:disabled) {
-        opacity: 0.9;
+        /* Darken-on-hover, matching the secondary button's grammar (a
+           translucent overlay keeps the label crisp, unlike opacity). */
+        background-image: linear-gradient(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.08));
       }
       .btn-secondary {
         background: var(--figma-color-bg-secondary, #f5f5f5);
@@ -124,18 +184,44 @@
         color: var(--figma-color-text, #333);
       }
       .btn-secondary:hover:not(:disabled) {
-        background: var(--figma-color-bg-hover, #eee);
+        background: var(--figma-color-bg-hover, #f0f0f0);
       }
       .btn-danger {
-        background: #fff;
-        border: 1px solid #cf222e;
-        color: #cf222e;
+        background: transparent;
+        border: 1px solid var(--lp-danger);
+        color: var(--lp-danger);
       }
       .btn-danger:hover:not(:disabled) {
-        background: #ffebe9;
+        background: var(--lp-danger-bg);
+      }
+      /* Destructive-but-rare actions render as a quiet centered text link,
+         not a full-width alarm bar competing with routine buttons. */
+      .btn-link-danger {
+        background: transparent;
+        border: none;
+        color: var(--lp-danger);
+        width: fit-content;
+        padding: 6px 10px;
+        font-size: 11px;
+        margin: 8px auto 0;
+      }
+      .btn-link-danger:hover:not(:disabled) {
+        background: var(--lp-danger-bg);
+        border-radius: 6px;
+      }
+      /* Two-click confirm, armed: the button escalates to a danger fill so
+         the second (destructive) click is knowingly placed. The :hover form
+         must out-rank the buttons' own hover rules — the pointer is still on
+         the button right after the first click, when the prompt must read. */
+      .btn.btn-armed,
+      .btn.btn-armed:hover:not(:disabled) {
+        background: var(--lp-danger);
+        border-color: var(--lp-danger);
+        color: #fff;
+        border-radius: 6px;
       }
       .btn-sm {
-        padding: 5px 10px;
+        padding: 6px 12px;
         font-size: 11px;
         width: auto;
       }
@@ -155,16 +241,18 @@
         display: block;
         font-size: 11px;
         font-weight: 500;
-        color: var(--figma-color-text-secondary, #999);
+        color: var(--figma-color-text-secondary, #666);
         margin-bottom: 4px;
         text-transform: uppercase;
         letter-spacing: 0.5px;
       }
       .input-group input {
         width: 100%;
-        padding: 8px 10px;
+        padding: 8px 12px;
         font-size: 12px;
-        border: 1px solid var(--figma-color-border, #e5e5e5);
+        /* Interactive boundaries get a 3:1-capable fallback; decorative
+           dividers keep the lighter one. */
+        border: 1px solid var(--figma-color-border, #c9c9c9);
         border-radius: 6px;
         background: var(--figma-color-bg, #fff);
         color: var(--figma-color-text, #333);
@@ -174,10 +262,18 @@
         border-color: var(--figma-color-bg-brand, #0d99ff);
         box-shadow: 0 0 0 1px var(--figma-color-bg-brand, #0d99ff);
       }
-      .input-group .hint {
-        font-size: 10px;
-        color: var(--figma-color-text-tertiary, #b3b3b3);
+      /* One hint style everywhere: same role, same voice. (Previously this
+         was scoped to .input-group, so unscoped hints silently rendered as
+         12px body text while scoped ones were 10px tertiary.) */
+      .hint {
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #666);
         margin-top: 3px;
+      }
+      /* The one instruction in a hint that must not be missed. */
+      .hint strong {
+        font-weight: 600;
+        color: var(--figma-color-text, #333);
       }
 
       /* ── Channel pills ── */
@@ -194,17 +290,170 @@
         padding: 4px 8px;
         background: var(--figma-color-bg-secondary, #f5f5f5);
         border: 1px solid var(--figma-color-border, #e5e5e5);
-        border-radius: 12px;
+        border-radius: 999px;
         font-size: 11px;
       }
       .channel-pill .remove {
         cursor: pointer;
-        color: var(--figma-color-text-tertiary, #b3b3b3);
+        color: var(--figma-color-text-secondary, #666);
         font-size: 13px;
         line-height: 1;
+        /* Grow the hit area to ~24px without moving the visual layout. */
+        padding: 6px 8px;
+        margin: -6px -8px;
       }
       .channel-pill .remove:hover {
-        color: #cf222e;
+        color: var(--lp-danger);
+      }
+      .channel-pill .pill-icon {
+        display: inline-flex;
+        color: var(--figma-color-text-secondary, #666);
+      }
+      /* Live "N/3" selection counter; at the cap it also explains why the
+         search box is gone. */
+      .channel-count {
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #666);
+        margin: -2px 0 8px;
+      }
+
+      /* ── Plain multi-line field (email addresses) ──
+         Same box as the single-line inputs; the counter and error sit
+         directly under it, the hint after them. It grows with its content
+         (see autosizeEmailInput), so there is no manual resize handle. */
+      .field-textarea {
+        display: block;
+        width: 100%;
+        padding: 8px 12px;
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 1.5;
+        border: 1px solid var(--figma-color-border, #c9c9c9);
+        border-radius: 6px;
+        background: var(--figma-color-bg, #fff);
+        color: var(--figma-color-text, #333);
+        resize: none;
+      }
+      .field-textarea[aria-invalid="true"] {
+        border-color: var(--lp-danger);
+      }
+      .field-count {
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #666);
+        margin-top: 4px;
+      }
+      .field-count.over {
+        color: var(--lp-danger);
+      }
+      .field-error {
+        font-size: 11px;
+        color: var(--lp-danger);
+        margin-top: 3px;
+        overflow-wrap: anywhere;
+      }
+
+      /* ── Team-note composer: textarea over a highlight backdrop ──
+         The textarea stays a real textarea (native caret, selection, undo,
+         IME, paste) with a transparent background; the backdrop behind it
+         repeats the same text invisibly and paints a pill behind every
+         @mention that will actually ping. Both elements MUST share every
+         box and type metric below, or the pills drift off their words. */
+      .composer-input,
+      .composer-backdrop {
+        width: 100%;
+        margin: 0;
+        padding: 8px 12px;
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 1.5;
+        letter-spacing: normal;
+        border: 1px solid var(--figma-color-border, #c9c9c9);
+        border-radius: 6px;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        word-break: normal;
+      }
+      .composer-input {
+        position: relative;
+        z-index: 1;
+        display: block;
+        background: transparent;
+        color: var(--figma-color-text, #333);
+        resize: vertical;
+      }
+      .composer-backdrop {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        overflow: hidden;
+        background: var(--figma-color-bg, #fff);
+        border-color: transparent;
+        color: transparent;
+        pointer-events: none;
+        user-select: none;
+      }
+      .composer-backdrop mark {
+        color: transparent;
+        background: var(--lp-mention-bg);
+        border-radius: 3px;
+        box-shadow: 0 0 0 1px var(--lp-mention-ring);
+      }
+
+      /* ── Channel picker (searchable dropdown) ── */
+      .channel-picker {
+        position: relative;
+      }
+      .channel-dropdown {
+        position: absolute;
+        left: 0;
+        right: 0;
+        /* Open upward: both pickers sit low in the scroll area, so a downward
+           list ends up clipped under the sticky footer at the exact moment
+           the user must choose. Space above is guaranteed by steps 1-3. */
+        bottom: 100%;
+        z-index: 10;
+        max-height: 190px;
+        overflow-y: auto;
+        margin-bottom: 4px;
+        background: var(--figma-color-bg, #fff);
+        border: 1px solid var(--figma-color-border, #e5e5e5);
+        border-radius: 6px;
+        box-shadow: 0 -2px 12px var(--lp-shadow);
+      }
+      .channel-option {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .channel-option:hover {
+        background: var(--figma-color-bg-hover, #f0f0f0);
+      }
+      .channel-option .ch-icon {
+        width: 14px;
+        flex-shrink: 0;
+        text-align: center;
+        color: var(--figma-color-text-secondary, #767676);
+      }
+      .channel-option .ch-name {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .channel-option .ch-count {
+        flex-shrink: 0;
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #767676);
+      }
+      .channel-empty {
+        padding: 10px;
+        font-size: 11px;
+        text-align: center;
+        color: var(--figma-color-text-secondary, #767676);
       }
 
       /* ── File selector ── */
@@ -222,11 +471,11 @@
           background 0.15s;
       }
       .file-option:hover {
-        background: var(--figma-color-bg-hover, #fafafa);
+        background: var(--figma-color-bg-hover, #f0f0f0);
       }
       .file-option.selected {
         border-color: var(--figma-color-bg-brand, #0d99ff);
-        background: rgba(13, 153, 255, 0.06);
+        background: var(--lp-selected-tint);
       }
       .file-option .radio {
         width: 16px;
@@ -261,9 +510,368 @@
         text-overflow: ellipsis;
       }
       .file-option .file-key {
-        font-size: 10px;
-        color: var(--figma-color-text-tertiary, #b3b3b3);
-        font-family: "SF Mono", SFMono-Regular, Consolas, monospace;
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #767676);
+        font-family: var(--lp-mono);
+      }
+
+      /* ── Destination picker (step 2) ──
+         A one-of-N choice as a radio group: a stacked list, one row per
+         destination with its limit on the right. The chosen row takes the
+         file card's selected treatment (brand border + tint), so "this one
+         is picked" reads the same everywhere. */
+      .dest-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .dest-option {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        min-width: 0;
+        padding: 8px 10px;
+        font: inherit;
+        text-align: left;
+        color: var(--figma-color-text, #333);
+        background: var(--figma-color-bg, #fff);
+        border: 1px solid var(--figma-color-border, #c9c9c9);
+        border-radius: 6px;
+        cursor: pointer;
+        transition:
+          border-color 0.15s,
+          background 0.15s;
+      }
+      .dest-option:hover:not(:disabled):not([aria-checked="true"]) {
+        background: var(--figma-color-bg-hover, #f0f0f0);
+      }
+      .dest-option[aria-checked="true"] {
+        border-color: var(--figma-color-bg-brand, #0d99ff);
+        background: var(--lp-selected-tint);
+      }
+      /* Locked until Figma connects: recessed onto the secondary surface
+         with no outline, so it reads as part of the panel rather than a
+         control. */
+      .dest-option:disabled {
+        cursor: not-allowed;
+        color: var(--figma-color-text-secondary, #666);
+        background: var(--figma-color-bg-secondary, #f5f5f5);
+        border-color: transparent;
+      }
+      .dest-icon {
+        display: inline-flex;
+        flex-shrink: 0;
+        color: var(--figma-color-text-secondary, #666);
+      }
+      .dest-name,
+      .dest-meta {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .dest-name {
+        flex: 1;
+        min-width: 0;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .dest-option:disabled .dest-name {
+        font-weight: 400;
+      }
+      .dest-meta {
+        flex-shrink: 0;
+        font-size: 11px;
+        color: var(--figma-color-text-secondary, #666);
+      }
+      /* Slack's official mark: SLA-Slack-icon-RGB.svg, byte for byte, from
+         Slack's media kit (slack.com/media-kit, "Logos": Salesforce's DAM
+         collection yn6bxnam). An image, so its shapes and colours can't be
+         restyled, as Slack's brand terms require. */
+      .slack-mark {
+        display: inline-block;
+        flex-shrink: 0;
+        width: 16px;
+        height: 16px;
+        background: url("data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyBpZD0iTGF5ZXJfMSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB2ZXJzaW9uPSIxLjEiIHZpZXdCb3g9IjAgMCA0MDAgNDAwIj4KICA8IS0tIEdlbmVyYXRvcjogQWRvYmUgSWxsdXN0cmF0b3IgMzAuNC4wLCBTVkcgRXhwb3J0IFBsdWctSW4gLiBTVkcgVmVyc2lvbjogMi4xLjQgQnVpbGQgMjI2KSAgLS0+CiAgPGRlZnM+CiAgICA8c3R5bGU+CiAgICAgIC5zdDAgewogICAgICAgIGZpbGw6ICM0MWI2NTg7CiAgICAgIH0KCiAgICAgIC5zdDEgewogICAgICAgIGZpbGw6ICMwMGIzZmY7CiAgICAgIH0KCiAgICAgIC5zdDIgewogICAgICAgIGZpbGw6ICNlMzA2NmE7CiAgICAgIH0KCiAgICAgIC5zdDMgewogICAgICAgIGZpbGw6ICNmY2MwMDM7CiAgICAgIH0KICAgIDwvc3R5bGU+CiAgPC9kZWZzPgogIDxnPgogICAgPHBhdGggY2xhc3M9InN0MiIgZD0iTTg0LjAzOSwyNTIuNzY5YzAsMjMuMTI3LTE4Ljg5Myw0Mi4wMi00Mi4wMiw0Mi4wMlMwLDI3NS44OTYsMCwyNTIuNzY5czE4Ljg5My00Mi4wMiw0Mi4wMi00Mi4wMmg0Mi4wMnY0Mi4wMloiLz4KICAgIDxwYXRoIGNsYXNzPSJzdDIiIGQ9Ik0xMDUuMjEyLDI1Mi43NjljMC0yMy4xMjcsMTguODkzLTQyLjAyLDQyLjAyLTQyLjAyczQyLjAyLDE4Ljg5Myw0Mi4wMiw0Mi4wMnYxMDUuMjEyYzAsMjMuMTI3LTE4Ljg5Myw0Mi4wMi00Mi4wMiw0Mi4wMnMtNDIuMDItMTguODkzLTQyLjAyLTQyLjAyYzAsMCwwLTEwNS4yMTIsMC0xMDUuMjEyWiIvPgogIDwvZz4KICA8Zz4KICAgIDxwYXRoIGNsYXNzPSJzdDEiIGQ9Ik0xNDcuMjMxLDg0LjAzOWMtMjMuMTI3LDAtNDIuMDItMTguODkzLTQyLjAyLTQyLjAyUzEyNC4xMDQsMCwxNDcuMjMxLDBzNDIuMDIsMTguODkzLDQyLjAyLDQyLjAydjQyLjAyaC00Mi4wMloiLz4KICAgIDxwYXRoIGNsYXNzPSJzdDEiIGQ9Ik0xNDcuMjMxLDEwNS4yMTJjMjMuMTI3LDAsNDIuMDIsMTguODkzLDQyLjAyLDQyLjAycy0xOC44OTMsNDIuMDItNDIuMDIsNDIuMDJINDIuMDJjLTIzLjEyNywwLTQyLjAyLTE4Ljg5My00Mi4wMi00Mi4wMnMxOC44OTMtNDIuMDIsNDIuMDItNDIuMDJjMCwwLDEwNS4yMTIsMCwxMDUuMjEyLDBaIi8+CiAgPC9nPgogIDxnPgogICAgPHBhdGggY2xhc3M9InN0MCIgZD0iTTMxNS45NjEsMTQ3LjIzMWMwLTIzLjEyNywxOC44OTMtNDIuMDIsNDIuMDItNDIuMDJzNDIuMDIsMTguODkzLDQyLjAyLDQyLjAyLTE4Ljg5Myw0Mi4wMi00Mi4wMiw0Mi4wMmgtNDIuMDJ2LTQyLjAyWiIvPgogICAgPHBhdGggY2xhc3M9InN0MCIgZD0iTTI5NC43ODgsMTQ3LjIzMWMwLDIzLjEyNy0xOC44OTMsNDIuMDItNDIuMDIsNDIuMDJzLTQyLjAyLTE4Ljg5My00Mi4wMi00Mi4wMlY0Mi4wMmMwLTIzLjEyNywxOC44OTMtNDIuMDIsNDIuMDItNDIuMDJzNDIuMDIsMTguODkzLDQyLjAyLDQyLjAydjEwNS4yMTJaIi8+CiAgPC9nPgogIDxnPgogICAgPHBhdGggY2xhc3M9InN0MyIgZD0iTTI1Mi43NjksMzE1Ljk2MWMyMy4xMjcsMCw0Mi4wMiwxOC44OTMsNDIuMDIsNDIuMDJzLTE4Ljg5Myw0Mi4wMi00Mi4wMiw0Mi4wMi00Mi4wMi0xOC44OTMtNDIuMDItNDIuMDJ2LTQyLjAyaDQyLjAyWiIvPgogICAgPHBhdGggY2xhc3M9InN0MyIgZD0iTTI1Mi43NjksMjk0Ljc4OGMtMjMuMTI3LDAtNDIuMDItMTguODkzLTQyLjAyLTQyLjAyczE4Ljg5My00Mi4wMiw0Mi4wMi00Mi4wMmgxMDUuMjEyYzIzLjEyNywwLDQyLjAyLDE4Ljg5Myw0Mi4wMiw0Mi4wMnMtMTguODkzLDQyLjAyLTQyLjAyLDQyLjAyaC0xMDUuMjEyWiIvPgogIDwvZz4KPC9zdmc+")
+          center / contain no-repeat;
+      }
+      /* Google Chat's official logo, the file Google's own Chat page uses
+         (gstatic.com/images/branding/productlogos/chat_2026/v2/web/192px.svg).
+         Embedded as an image: Figma's plugin CSP allows data: URIs, and the
+         logo's internal ids (mask "a", gradient "b") stay out of this page. */
+      .gchat-logo {
+        display: inline-block;
+        flex-shrink: 0;
+        width: 16px;
+        height: 16px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='192' fill='none'%3E%3Crect width='160' height='96' x='16' y='28' fill='%2300AF57' rx='48'/%3E%3Cpath fill='%230EBC5F' d='M133 48c28.167 0 51 22.834 51 51 0 28.167-22.833 51-51 51H96.624l-34.857 23.064c-3.86 2.544-5.789 3.816-7.372 3.92a6 6 0 0 1-5.612-3.022C48 172.583 48 170.271 48 165.649V148.81C25.121 143.78 8 123.39 8 99c0-28.166 22.834-51 51-51h74z'/%3E%3Cmask id='a' width='176' height='129' x='8' y='48' maskUnits='userSpaceOnUse' style='mask-type:alpha'%3E%3Cpath fill='%230EBC5F' d='M133 48c28.167 0 51 22.834 51 51 0 28.167-22.833 51-51 51H96.722l-39.428 25.896c-3.99 2.62-9.294-.242-9.294-5.015V148.81C25.121 143.78 8 123.39 8 99c0-28.166 22.834-51 51-51h74z'/%3E%3C/mask%3E%3Cg mask='url(%23a)'%3E%3Crect width='160' height='96' x='16' y='28' fill='%230EBC5F' rx='48'/%3E%3Crect width='160' height='96' x='16' y='28' fill='url(%23b)' rx='48'/%3E%3Cpath stroke='%23fff' stroke-linecap='round' stroke-width='12' d='M62 94s8.84 18 34 18 34-17.182 34-17.182'/%3E%3C/g%3E%3Cdefs%3E%3ClinearGradient id='b' x1='96' x2='96' y1='28' y2='124' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='.09' stop-color='%2394D4FF'/%3E%3Cstop offset='.28' stop-color='%2378C9FF'/%3E%3Cstop offset='.88' stop-color='%2301AE58' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3C/svg%3E")
+          center / contain no-repeat;
+      }
+
+      /* ── Sign in with Google ──
+         Google's own button, as its branding guidelines require for app
+         verification (developers.google.com/identity/branding-guidelines):
+         the HTML and CSS its configurator generates for the standard,
+         rectangular "Sign in with Google" button, light theme, with the dark
+         theme's values under Figma's dark mode. One change from the
+         generated CSS: the type is what the guidelines specify, Google Sans
+         Medium 14/20 (the generator writes Roboto and no line height), the
+         font embedded because the plugin can't load web fonts. Size, colors,
+         padding, states and the "G" are all specified by Google: don't
+         restyle this button. */
+      @font-face {
+        font-family: "Google Sans";
+        font-style: normal;
+        font-weight: 500;
+        src: url(data:font/woff2;base64,d09GMgABAAAAAAiQABAAAAAAD9AAAAgyAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGYNuGjAbgxIcglwGYD9TVEFUeAB0EQgKiSCHUwsoAAE2AiQDSgQgBYUwByAbxg3IxKf/NuvP7W4iNBZz4kCM6egYMRIkxk6ICSTYpgOZBsYlqX1f3quefSviWSesuKf/b+rsheuM60NWwrGMQ0hklGt+kq7ftcOaw+GKG9NVozoUc+ktNEJhNEIqtuGMQAfb69SoZanlqHgJEABJP5+8BwZpLmExSB5wB30cuW5ur8ATcd6ziyOnPBF/gOzynStwxO0TPAtk0hcVOGL1e9wCmVzwLwqkYSE4z5Ey3hXSEg3vigTx1SK/yOG1kLCXw2PhQNCP/0c8PIcLIn5XAGciizyHCJlGAgA5TIwwCji6UUjseDXIKgV/P0GaDMyLwj+fJCXELNz4N1GRVeFfD+EPUn3pRhSfIBNk2ObUQoF0q3cimJMnP4FH8uAoV/kVWNXw2+jXcZE0MrVJeVgGI/1bnMcubYG1SxGJYP57Dya1O5JfQG8wyTf/9TVatLUVX4KOnBf++woGVkU0gY0PlKicxDQIocXgxaEFh0KDjSiUw1gGhIyCAiWRfUXFDciyebEPrLm71wlH4xgHh9sT9MHcRHiYeTjOgHnes8sFs88TEuAQQTgaQcARqeyEA0zxg5JEOOt2HgE1HwhHoFrwCEGo8gu7XAySkQQaq+Bzh1QjtQA24DpOwQSap7SeIH0l/QlIn95M30Ke96eoUc0Bk/kWENCQI7VBOg2njLmNmuarHCqCVEjfk7q/R7bRkCHJoPwHFFjchE5GU6NpGC3RJKwbpF+kTyl8SoBDBl2QvoJMy7/gbreMDjaQJzUBidVklcCn4w78gMzKoCIVqUhFKjrFThuECE6x6/IQeYg8RB4ij1M8RDiIQEV6iopUpCIVvWIVOmUgOcvLvGqZMxnI+IDPhSY+GF2EcekwzrAkeLyoiNxQG8VNXAS83XiQkRP7wUGOfiS+gOOBFE7e1Edwmlypq+VRtMTqug2VdqUB9leBocvITywmUcvUKICeU2oyDSfhsM76qbQqOXDFnyBy3WNWy8CABQ9Bi930Ex1ugqyKadYS8mD21Q1qDSCfYCDfmH54uwZQoaXwPpIK7Pb5IyQDxLKj3UxyQAUiLp4UgIYRZcjuAl00KJLpENkpVRTJexRNHckiPykntStD0pAKNB2WJMmCdJpIIyFtnD2hprLO18KCQXgQAI8QItiNsFo4nyb4DOlr6R7pJuki6ULpfEmU/i39s8rmWQ8kIJIE9QXTFFchwgDiBMirzCFtWHuprmPtAg5KAdbK7CcQEIapa6wo1eQwCiZTo9FoGIZhZUrGrZQpXMvxeJwcffXVV9mV9Xbndc/H5cuxWAxH1tfX2ZVXX3m1SE6U//ofCMGRWCzmWo7Hh0cuXWdXnn2QHF2N25uueub5W0D0eq3nOMXVZ8D31A0w8iVb4+3rL63HsPpnw5H/piuIUlx94JlEwBM9tW7ooQiJwpEL71MQIr8hJkekqWEJSx2JxcZXoIUcjcdRg2QsnOxNH30XSk4fveUZ+fJaDBRLs9T08gPk6IPsyv04ch8rYxmWZhFN8lwve/Pka8tYbPjzHePsGDuxe/qofFw+6lqOE5qljtzIrlxdiStumyAsxM0ca9es+bbqnDpcpu473eyd33LG4RD/Ft750819O5Y3f9hjD1zelaprnCm3duvdJpPBbe2eKW/c5Mz7sdLe/7NrMs+kAkhfw+Gp8SNGFKk3+6r7R1LbfPrfB/q2lVxtKtG+1V5W/MIzD9a+a2hqGZlv6OyaNDZ0XuTWOz81lGstv+VVfvfou1WdWkFr5ZoNjm7OmYUKdU+0q2Nvv611v2DvGQh2bo7aWcLceU4/lZvWVFrdWV0+0Lilqs9Saag313KjBnanHaWfds4atnY8Mqf/tZvjLAODfZsShMGq5na+vW2X45y2XXx7e/OgIZLQ5vtwsC28c6vNrDNX6OyNLTqbuVynM5fr7c1Neru5HKY1/jHZQIJ52NjY5qzXj2/vWGjQf5hTVHlvcbdOA9MGv9FoLbyusOiawqL/FhWKMK3xazBteLsTnMPGhump4FTHQoPpNa5S1HbpUlGjHtht6dzX2yuy7LYM9O+2du7t7b2N7nMbLLrq3qYm6LLoDAYrfKtNh2sv+zvqDzJCMCQEGX8wfPnfO6NLTGQJikTL4KD1D/5D3c+lmruSAxW78cbF0x9NI/vi6ZlpvCbIsQamAindL6Amk/4mqXjpWwGNBFSqsRYAiUgl3RKGtf450m9kmvrHyUBdqUovvdfaz1LiuOGCtM4Z9bafk2j6s0X9+vE7RmXOT5irXv2r4C+N4kLmjzmGh+qx5J5xkuLxvwr+fFhxIWL2+japlA0OuhrVVAsKqG0opWZXpbtgwueoMpmojttNoJScRA5digRqDTn4HCDVov9JCNQDeNMexOv5O1kayYKCyKDunzDxMaHBEz2hn0mWVVeQ7hsjKCMljIKKpDMaW/DGaiaYydCAq1gCSnCiUIUm9A8hqchGE7A0JMDIMqBA2arMdCDHYWRLlgM5VCwPFBSOAv06wIYIXOARwByMsECAC/PwoA8e3TeAKBYx8nt6AD74EUEfXNiDASwJiA64uBaDUt0HT2DmCJYQxhbUoQ4haPMgCK+Gvl9OA15OC8ODWoQgwAcLQgrGhw4PBuEKWFuTOjfcISCMAMXfpMUm1KMWRhjBYSsm0AgP6jEPL+rRgDlswlTwQAsGMADLZUkpcTscPjjOwwUhqldrymuxk2XNXgguUrXgUh3YCC2c8OMWRZLLAQEhnAsP5n4GtiOKCPyOgaAOHXwIvPw2CjdqMYcQFlEHH5XVueuFbe5wCqgfucXVrtIsnBMtAAA=)
+          format("woff2");
+        unicode-range: U+20, U+47, U+53, U+65, U+67-69, U+6c, U+6e-6f, U+74, U+77;
+      }
+      .gsi-material-button {
+        -moz-user-select: none;
+        -webkit-user-select: none;
+        -ms-user-select: none;
+        -webkit-appearance: none;
+        background-color: WHITE;
+        background-image: none;
+        border: 1px solid #747775;
+        -webkit-border-radius: 4px;
+        border-radius: 4px;
+        -webkit-box-sizing: border-box;
+        box-sizing: border-box;
+        color: #1f1f1f;
+        cursor: pointer;
+        font-family: "Google Sans", arial, sans-serif;
+        font-size: 14px;
+        height: 40px;
+        letter-spacing: 0.25px;
+        outline: none;
+        overflow: hidden;
+        padding: 0 12px;
+        position: relative;
+        text-align: center;
+        -webkit-transition:
+          background-color 0.218s,
+          border-color 0.218s,
+          box-shadow 0.218s;
+        transition:
+          background-color 0.218s,
+          border-color 0.218s,
+          box-shadow 0.218s;
+        vertical-align: middle;
+        white-space: nowrap;
+        width: auto;
+        max-width: 400px;
+        min-width: min-content;
+      }
+      .gsi-material-button .gsi-material-button-icon {
+        height: 20px;
+        margin-right: 10px;
+        min-width: 20px;
+        width: 20px;
+      }
+      .gsi-material-button .gsi-material-button-content-wrapper {
+        -webkit-align-items: center;
+        align-items: center;
+        display: flex;
+        -webkit-flex-direction: row;
+        flex-direction: row;
+        -webkit-flex-wrap: nowrap;
+        flex-wrap: nowrap;
+        height: 100%;
+        justify-content: space-between;
+        position: relative;
+        width: 100%;
+      }
+      .gsi-material-button .gsi-material-button-contents {
+        -webkit-flex-grow: 1;
+        flex-grow: 1;
+        font-family: "Google Sans", arial, sans-serif;
+        font-weight: 500;
+        line-height: 20px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        vertical-align: top;
+      }
+      .gsi-material-button .gsi-material-button-state {
+        -webkit-transition: opacity 0.218s;
+        transition: opacity 0.218s;
+        bottom: 0;
+        left: 0;
+        opacity: 0;
+        position: absolute;
+        right: 0;
+        top: 0;
+      }
+      .gsi-material-button:disabled {
+        cursor: default;
+        background-color: #ffffff61;
+        border-color: #1f1f1f1f;
+      }
+      .gsi-material-button:disabled .gsi-material-button-contents {
+        opacity: 38%;
+      }
+      .gsi-material-button:disabled .gsi-material-button-icon {
+        opacity: 38%;
+      }
+      .gsi-material-button:not(:disabled):active .gsi-material-button-state,
+      .gsi-material-button:not(:disabled):focus .gsi-material-button-state {
+        background-color: #303030;
+        opacity: 12%;
+      }
+      .gsi-material-button:not(:disabled):hover {
+        -webkit-box-shadow:
+          0 1px 2px 0 rgba(60, 64, 67, 0.3),
+          0 1px 3px 1px rgba(60, 64, 67, 0.15);
+        box-shadow:
+          0 1px 2px 0 rgba(60, 64, 67, 0.3),
+          0 1px 3px 1px rgba(60, 64, 67, 0.15);
+      }
+      .gsi-material-button:not(:disabled):hover .gsi-material-button-state {
+        background-color: #303030;
+        opacity: 8%;
+      }
+      /* The generator's dark theme. */
+      .figma-dark .gsi-material-button {
+        background-color: #131314;
+        border-color: #8e918f;
+        color: #e3e3e3;
+      }
+      .figma-dark .gsi-material-button:disabled {
+        background-color: #13131461;
+        border-color: #8e918f1f;
+      }
+      .figma-dark .gsi-material-button:disabled .gsi-material-button-state {
+        background-color: #e3e3e31f;
+      }
+      .figma-dark .gsi-material-button:not(:disabled):active .gsi-material-button-state,
+      .figma-dark .gsi-material-button:not(:disabled):focus .gsi-material-button-state,
+      .figma-dark .gsi-material-button:not(:disabled):hover .gsi-material-button-state {
+        background-color: white;
+      }
+      /* The Google Sans above is the subset fonts.googleapis.com serves for
+         css2?family=Google+Sans:wght@500&text=Sign%20in%20with%20Google
+         (only those glyphs, unmodified). Its license, which must travel
+         with the font:
+
+         Copyright 2025 The Google Sans Project Authors (https://github.com/googlefonts/googlesans)
+
+         This Font Software is licensed under the SIL Open Font License, Version 1.1.
+         This license is copied below, and is also available with a FAQ at:
+         https://openfontlicense.org
+
+
+         -----------------------------------------------------------
+         SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+         -----------------------------------------------------------
+
+         PREAMBLE
+         The goals of the Open Font License (OFL) are to stimulate worldwide
+         development of collaborative font projects, to support the font creation
+         efforts of academic and linguistic communities, and to provide a free and
+         open framework in which fonts may be shared and improved in partnership
+         with others.
+
+         The OFL allows the licensed fonts to be used, studied, modified and
+         redistributed freely as long as they are not sold by themselves. The
+         fonts, including any derivative works, can be bundled, embedded, 
+         redistributed and/or sold with any software provided that any reserved
+         names are not used by derivative works. The fonts and derivatives,
+         however, cannot be released under any other type of license. The
+         requirement for fonts to remain under this license does not apply
+         to any document created using the fonts or their derivatives.
+
+         DEFINITIONS
+         "Font Software" refers to the set of files released by the Copyright
+         Holder(s) under this license and clearly marked as such. This may
+         include source files, build scripts and documentation.
+
+         "Reserved Font Name" refers to any names specified as such after the
+         copyright statement(s).
+
+         "Original Version" refers to the collection of Font Software components as
+         distributed by the Copyright Holder(s).
+
+         "Modified Version" refers to any derivative made by adding to, deleting,
+         or substituting -- in part or in whole -- any of the components of the
+         Original Version, by changing formats or by porting the Font Software to a
+         new environment.
+
+         "Author" refers to any designer, engineer, programmer, technical
+         writer or other person who contributed to the Font Software.
+
+         PERMISSION & CONDITIONS
+         Permission is hereby granted, free of charge, to any person obtaining
+         a copy of the Font Software, to use, study, copy, merge, embed, modify,
+         redistribute, and sell modified and unmodified copies of the Font
+         Software, subject to the following conditions:
+
+         1) Neither the Font Software nor any of its individual components,
+         in Original or Modified Versions, may be sold by itself.
+
+         2) Original or Modified Versions of the Font Software may be bundled,
+         redistributed and/or sold with any software, provided that each copy
+         contains the above copyright notice and this license. These can be
+         included either as stand-alone text files, human-readable headers or
+         in the appropriate machine-readable metadata fields within text or
+         binary files as long as those fields can be easily viewed by the user.
+
+         3) No Modified Version of the Font Software may use the Reserved Font
+         Name(s) unless explicit written permission is granted by the corresponding
+         Copyright Holder. This restriction only applies to the primary font name as
+         presented to the users.
+
+         4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+         Software shall not be used to promote, endorse or advertise any
+         Modified Version, except to acknowledge the contribution(s) of the
+         Copyright Holder(s) and the Author(s) or with their explicit written
+         permission.
+
+         5) The Font Software, modified or unmodified, in part or in whole,
+         must be distributed entirely under this license, and must not be
+         distributed under any other license. The requirement for fonts to
+         remain under this license does not apply to any document created
+         using the Font Software.
+
+         TERMINATION
+         This license becomes null and void if any of the above conditions are
+         not met.
+
+         DISCLAIMER
+         THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+         EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+         MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+         OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+         COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+         INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+         DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+         FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+         OTHER DEALINGS IN THE FONT SOFTWARE.
+      */
+
+      /* ── Add to Slack ──
+         Slack's official "Add to Slack" button (see ADD_TO_SLACK_1X): its
+         own image at its own 139 × 40, never restyled. Slack's brand terms
+         forbid changing the logo's colors, proportions or transparency, so the
+         button adds no fill, border or fade; disabled only stops the pointer,
+         and the focus ring sits outside the image. */
+      .slack-add-button {
+        display: inline-flex;
+        padding: 0;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        cursor: pointer;
+      }
+      .slack-add-button:disabled {
+        cursor: default;
+      }
+      .slack-add-button img {
+        display: block;
+        width: 139px;
+        height: 40px;
       }
 
       /* ── Spinner ── */
@@ -276,17 +884,16 @@
         animation: spin 0.6s linear infinite;
         display: inline-block;
       }
+      .spinner-sm {
+        width: 12px;
+        height: 12px;
+        margin-right: 6px;
+        vertical-align: -2px;
+      }
       @keyframes spin {
         to {
           transform: rotate(360deg);
         }
-      }
-
-      /* ── Divider ── */
-      .divider {
-        border: none;
-        border-top: 1px solid var(--figma-color-border, #e5e5e5);
-        margin: 16px 0;
       }
 
       /* ── Views ── */
@@ -297,19 +904,124 @@
         display: block;
       }
 
+      /* ── Persistent chrome: fixed header + footer, scrollable middle ── */
+      .app-main {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 16px;
+      }
+      /* Slim, panel-matched scrollbar instead of the browser default bar. */
+      .app-main::-webkit-scrollbar {
+        width: 8px;
+      }
+      .app-main::-webkit-scrollbar-thumb {
+        background: var(--figma-color-border, #d0d0d0);
+        border-radius: 4px;
+        border: 2px solid var(--figma-color-bg, #fff);
+      }
+      .app-main::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      /* Scroll affordance: content fades at the bottom edge while there is
+         more below (sticky, so it rides the container's viewport). It takes
+         its own 20px after the content — no negative margin — so when a view
+         fits without scrolling it sits over empty space, never over text. */
+      .app-main::after {
+        content: "";
+        position: sticky;
+        bottom: -16px;
+        display: block;
+        height: 20px;
+        background: linear-gradient(transparent, var(--figma-color-bg, #fff));
+        pointer-events: none;
+      }
+      .app-footer {
+        flex: 0 0 auto;
+        padding: 12px 16px;
+        border-top: 1px solid var(--figma-color-border, #e5e5e5);
+        background: var(--figma-color-bg, #fff);
+      }
+
       /* ── Dashboard specifics ── */
       .dash-row {
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 12px;
         padding: 6px 0;
         font-size: 12px;
       }
       .dash-label {
-        color: var(--figma-color-text-secondary, #999);
+        color: var(--figma-color-text-secondary, #666);
+        flex-shrink: 0;
       }
       .dash-value {
         font-weight: 500;
+        /* Long file names / channel lists must never wrap the label column. */
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      /* Multi-line values (the team note) stack under their label instead of
+         fighting it for one line. */
+      .dash-row-stack {
+        display: block;
+      }
+      .dash-row-stack .dash-value {
+        display: block;
+        white-space: normal;
+        margin-top: 2px;
+      }
+      /* Email recipients: one address per line with its confirmation state. */
+      .recipient-list {
+        list-style: none;
+        margin-top: 2px;
+      }
+      .recipient-list li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 3px 0;
+      }
+      .recipient-list .addr {
+        min-width: 0;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .recipient-list .badge {
+        flex-shrink: 0;
+      }
+      /* The address's state and, while it hasn't confirmed, its Resend
+         action, kept together at the row's right edge. */
+      .recipient-list .addr-state {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      /* A quiet in-line action beside a state (Resend, Retry): text only,
+         the danger link's footprint in the brand colour. */
+      .btn-link {
+        background: transparent;
+        border: none;
+        color: var(--figma-color-text-brand, #0d99ff);
+        width: fit-content;
+        padding: 3px 6px;
+        font-size: 11px;
+        font-weight: 500;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .btn-link:hover:not(:disabled) {
+        background: var(--lp-selected-tint);
+      }
+      .btn-link:disabled {
+        color: var(--figma-color-text-disabled, #b3b3b3);
+        cursor: default;
       }
 
       /* ── Connection steps ── */
@@ -332,11 +1044,11 @@
       }
       .step-num.pending {
         background: var(--figma-color-bg-secondary, #f5f5f5);
-        color: var(--figma-color-text-secondary, #999);
+        color: var(--figma-color-text-secondary, #666);
       }
       .step-num.done {
-        background: #dafbe1;
-        color: #116329;
+        background: var(--lp-success-bg);
+        color: var(--lp-success-fg);
       }
       .step-num.active {
         background: var(--figma-color-bg-brand, #0d99ff);
@@ -353,8 +1065,32 @@
       }
       .step-desc {
         font-size: 11px;
-        color: var(--figma-color-text-secondary, #999);
+        color: var(--figma-color-text-secondary, #666);
         margin-bottom: 8px;
+      }
+
+      /* ── Delivery-status banner ──
+         Hue tracks the badge: danger for revoked access, warning for
+         failing sends — one family per state, in both themes. */
+      #dash-reconnect-banner {
+        border-color: var(--lp-danger);
+        background: var(--lp-danger-bg);
+      }
+      #dash-reconnect-banner .banner-title {
+        font-weight: 600;
+        color: var(--lp-danger);
+        margin-bottom: 2px;
+      }
+      #dash-reconnect-banner .banner-desc {
+        font-size: 11px;
+        color: var(--lp-banner-desc);
+      }
+      #dash-reconnect-banner.banner-warning {
+        border-color: var(--lp-amber);
+        background: var(--lp-warning-bg);
+      }
+      #dash-reconnect-banner.banner-warning .banner-title {
+        color: var(--lp-warning-fg);
       }
     </style>
   </head>
@@ -362,209 +1098,509 @@
     <!-- ════════════════════════════════════════ -->
     <!--  LOADING VIEW                           -->
     <!-- ════════════════════════════════════════ -->
-    <div id="view-loading" class="view active" style="text-align: center; padding-top: 100px">
-      <div class="spinner" style="width: 28px; height: 28px; margin: 0 auto 16px"></div>
-      <p style="color: var(--figma-color-text-secondary, #999)">Loading Library Pulse…</p>
-    </div>
-
-    <!-- ════════════════════════════════════════ -->
-    <!--  SETUP VIEW                             -->
-    <!-- ════════════════════════════════════════ -->
-    <div id="view-setup" class="view">
-      <h1>Library Pulse</h1>
-      <p class="subtitle">Get Slack notifications when your Figma library is published.</p>
-
-      <!-- Figma account — connected automatically from your Figma login -->
-      <div class="step" id="figma-banner">
-        <div class="step-num active" id="figma-banner-icon">
-          <span class="spinner" style="width: 12px; height: 12px; border-width: 2px"></span>
-        </div>
-        <div class="step-content">
-          <div class="step-title" id="figma-banner-title">Connecting your Figma account…</div>
-          <div class="step-desc" id="figma-banner-desc">
-            We use your existing Figma login to watch your library for publishes. A browser tab may
-            open once to confirm access — no need to sign in again.
-          </div>
-          <button
-            class="btn btn-secondary btn-sm"
-            id="btn-figma-retry"
-            onclick="startFigmaAuto()"
-            style="display: none"
-          >
-            Retry
-          </button>
-        </div>
+    <main class="app-main" id="app-main">
+      <div id="view-loading" class="view active" style="text-align: center; padding-top: 80px">
+        <div class="spinner" style="width: 28px; height: 28px; margin: 0 auto 16px"></div>
+        <p style="color: var(--figma-color-text-secondary, #666)">Loading Library Pulse…</p>
       </div>
 
-      <!-- Step 1: Connect Slack -->
-      <div class="step" id="step-slack">
-        <div class="step-num active" id="step-slack-num">1</div>
-        <div class="step-content">
-          <div class="step-title">Connect Slack</div>
-          <div class="step-desc">
-            Authorize Library Pulse to post messages to your Slack workspace.
+      <!-- ════════════════════════════════════════ -->
+      <!--  SETUP VIEW                             -->
+      <!-- ════════════════════════════════════════ -->
+      <div id="view-setup" class="view">
+        <p class="subtitle">
+          Get Slack, Google Chat or email updates when your Figma library is published.
+        </p>
+
+        <!-- Figma account — connected automatically from your Figma login -->
+        <div class="step" id="figma-banner">
+          <div class="step-num active" id="figma-banner-icon">
+            <span class="spinner" style="width: 12px; height: 12px; border-width: 2px"></span>
           </div>
-          <button class="btn btn-secondary" id="btn-connect-slack" onclick="connectSlack()">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M3.36 10.04a1.68 1.68 0 1 1-1.68-1.68h1.68v1.68zm.84 0a1.68 1.68 0 1 1 3.36 0v4.28a1.68 1.68 0 1 1-3.36 0v-4.28zM5.96 3.36a1.68 1.68 0 1 1 1.68-1.68v1.68H5.96zm0 .84a1.68 1.68 0 0 1 0 3.36H1.68a1.68 1.68 0 0 1 0-3.36h4.28zM12.64 5.96a1.68 1.68 0 1 1 1.68 1.68h-1.68V5.96zm-.84 0a1.68 1.68 0 0 1-3.36 0V1.68a1.68 1.68 0 0 1 3.36 0v4.28zM10.04 12.64a1.68 1.68 0 1 1-1.68 1.68v-1.68h1.68zm0-.84a1.68 1.68 0 0 1 0-3.36h4.28a1.68 1.68 0 0 1 0 3.36h-4.28z"
-                fill="#E01E5A"
-              />
-            </svg>
-            Connect to Slack
-          </button>
-          <div id="slack-status" style="margin-top: 8px"></div>
-        </div>
-      </div>
-
-      <!-- Step 2: Configure -->
-      <div class="step" id="step-config">
-        <div class="step-num pending" id="step-config-num">2</div>
-        <div class="step-content">
-          <div class="step-title">Configure</div>
-          <div class="step-desc">Select a Figma file and Slack channels.</div>
-
-          <div id="config-form" style="opacity: 0.5; pointer-events: none">
-            <!-- File selection -->
-            <div class="section">
-              <h2>Figma File</h2>
-
-              <div
-                class="file-option selected"
-                id="opt-current"
-                onclick="selectFileOption('current')"
-              >
-                <div class="radio"></div>
-                <div class="file-info">
-                  <div class="file-name" id="current-file-name">Loading…</div>
-                  <div class="file-key" id="current-file-key">—</div>
-                </div>
-                <span class="badge badge-success" style="font-size: 10px">Current file</span>
-              </div>
-
-              <div class="file-option" id="opt-manual" onclick="selectFileOption('manual')">
-                <div class="radio"></div>
-                <div class="file-info">
-                  <div class="file-name">Enter file ID manually</div>
-                  <div class="file-key">Use a different file</div>
-                </div>
-              </div>
-
-              <div id="manual-input-wrap" style="display: none; margin-top: 8px">
-                <div class="input-group">
-                  <label>File ID or URL</label>
-                  <input
-                    type="text"
-                    id="input-file-id"
-                    placeholder="e.g. jxunc0ljQa3mKVki8K5kj9 or full Figma URL"
-                  />
-                  <div class="hint">
-                    Paste the file key from the URL: figma.com/file/<strong>THIS_PART</strong>/…
-                  </div>
-                </div>
-                <div class="input-group">
-                  <label>File name (optional)</label>
-                  <input type="text" id="input-file-name" placeholder="e.g. My Design System" />
-                </div>
-              </div>
+          <div class="step-content">
+            <div class="step-title" id="figma-banner-title">Connecting your Figma account…</div>
+            <div class="step-desc" id="figma-banner-desc">
+              We use your existing Figma login to watch your library for publishes. A browser tab
+              may open once to confirm access — no need to sign in again.
             </div>
-
-            <hr class="divider" />
-
-            <!-- Channel entry -->
-            <div class="section">
-              <h2>
-                Slack Channels
-                <span style="font-weight: 400; color: var(--figma-color-text-tertiary, #b3b3b3)"
-                  >(1–3)</span
-                >
-              </h2>
-
-              <div class="channels-list" id="channels-list"></div>
-
-              <div style="display: flex; gap: 6px" id="channel-add-row">
-                <div class="input-group" style="flex: 1; margin-bottom: 0">
-                  <input
-                    type="text"
-                    id="input-channel"
-                    placeholder="Channel ID (e.g. C046B2FRZ8W)"
-                  />
-                </div>
-                <button
-                  class="btn btn-secondary btn-sm"
-                  onclick="addChannel()"
-                  id="btn-add-channel"
-                  style="height: 33px; margin-top: 0"
-                >
-                  Add
-                </button>
-              </div>
-              <div class="hint" style="margin-top: 4px">
-                Right-click a Slack channel → View channel details → scroll to find Channel ID.
-              </div>
-            </div>
-
-            <hr class="divider" />
-
-            <!-- Save -->
-            <button class="btn btn-primary" id="btn-save" onclick="saveConfig()" disabled>
-              Save &amp; Activate
+            <button
+              class="btn btn-secondary btn-sm"
+              id="btn-figma-retry"
+              onclick="startFigmaAuto()"
+              style="display: none"
+            >
+              Retry
             </button>
           </div>
         </div>
-      </div>
-    </div>
 
-    <!-- ════════════════════════════════════════ -->
-    <!--  DASHBOARD VIEW                         -->
-    <!-- ════════════════════════════════════════ -->
-    <div id="view-dashboard" class="view">
-      <div
-        style="
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 4px;
-        "
-      >
-        <h1>Library Pulse</h1>
-        <span class="badge badge-success" id="dash-status-badge">Active</span>
-      </div>
-      <p class="subtitle">Notifications are flowing.</p>
+        <!-- Step 2: Choose the destination, one per file: Slack, Google Chat
+             or email, each row showing how many targets it takes. -->
+        <div class="step" id="step-dest">
+          <div class="step-num pending" id="step-dest-num">2</div>
+          <div class="step-content">
+            <div class="step-title" id="dest-title">Choose where to get updates</div>
+            <div class="step-desc">Pick one. You can switch later.</div>
 
-      <div class="card">
-        <div class="dash-row">
-          <span class="dash-label">Figma File</span>
-          <span class="dash-value" id="dash-file-name">—</span>
+            <div class="dest-list" id="dest-list" role="radiogroup" aria-labelledby="dest-title">
+              <button
+                type="button"
+                class="dest-option"
+                role="radio"
+                aria-checked="false"
+                data-dest="slack"
+                disabled
+              >
+                <span class="dest-icon" aria-hidden="true">
+                  <span class="slack-mark"></span>
+                </span>
+                <span class="dest-name">Slack</span>
+                <span class="dest-meta">Up to 3 channels</span>
+              </button>
+              <button
+                type="button"
+                class="dest-option"
+                role="radio"
+                aria-checked="false"
+                data-dest="gchat"
+                disabled
+              >
+                <span class="dest-icon" aria-hidden="true">
+                  <span class="gchat-logo"></span>
+                </span>
+                <span class="dest-name">Google Chat</span>
+                <span class="dest-meta">Up to 3 spaces</span>
+              </button>
+              <button
+                type="button"
+                class="dest-option"
+                role="radio"
+                aria-checked="false"
+                data-dest="email"
+                disabled
+              >
+                <span class="dest-icon" aria-hidden="true">
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="1.8" y="3.3" width="12.4" height="9.4" rx="1.6" />
+                    <path d="M2.4 4.7 8 8.9l5.6-4.2" />
+                  </svg>
+                </span>
+                <span class="dest-name">Email</span>
+                <span class="dest-meta">Up to 5 addresses</span>
+              </button>
+            </div>
+
+            <div class="hint" id="email-connect-note" style="display: none; margin-top: 0">
+              Nothing to connect. You'll add the addresses in step 4.
+            </div>
+
+            <div id="slack-connect" style="display: none">
+              <!-- Slack's official "Add to Slack" button: this installs the
+                   Library Pulse app, Slack's OAuth install flow. (Slack's "Sign
+                   in with Slack" button is for its separate OpenID sign-in.)
+                   The image is added at startup (addToSlackImage). Once
+                   connected, the workspace shows in the status button below
+                   instead, so Slack's button never carries other text. -->
+              <button
+                class="slack-add-button"
+                id="btn-connect-slack"
+                onclick="connectSlack()"
+                disabled
+              ></button>
+              <button
+                class="btn btn-secondary"
+                id="slack-connected"
+                style="display: none"
+                disabled
+              ></button>
+              <div id="slack-status" style="margin-top: 8px"></div>
+            </div>
+
+            <!-- Google Chat: a Google sign-in (OAuth) in the browser, the same
+                 round trip as Slack. The account that signs in is the one
+                 whose spaces are listed in step 4. -->
+            <div id="gchat-connect" style="display: none">
+              <!-- Google's "Sign in with Google" button, as its configurator
+                   generates it (see the "Sign in with Google" styles). Once
+                   signed in, the account shows in the status button below
+                   instead, so Google's button never carries other text. -->
+              <button
+                class="gsi-material-button"
+                id="btn-connect-gchat"
+                onclick="connectGoogle()"
+                style="width: 100%"
+                disabled
+              >
+                <div class="gsi-material-button-state"></div>
+                <div class="gsi-material-button-content-wrapper">
+                  <div class="gsi-material-button-icon">
+                    <svg
+                      version="1.1"
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 48 48"
+                      xmlns:xlink="http://www.w3.org/1999/xlink"
+                      style="display: block"
+                    >
+                      <path
+                        fill="#EA4335"
+                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                      ></path>
+                      <path
+                        fill="#4285F4"
+                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                      ></path>
+                      <path
+                        fill="#FBBC05"
+                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                      ></path>
+                      <path
+                        fill="#34A853"
+                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                      ></path>
+                      <path fill="none" d="M0 0h48v48H0z"></path>
+                    </svg>
+                  </div>
+                  <span class="gsi-material-button-contents">Sign in with Google</span>
+                  <span style="display: none">Sign in with Google</span>
+                </div>
+              </button>
+              <button
+                class="btn btn-secondary"
+                id="gchat-connected"
+                style="display: none"
+                disabled
+              ></button>
+              <!-- Google shows each Chat permission with its own checkbox and
+                   has no way to pre-select them (granular consent), so say
+                   what to select before the user gets there. -->
+              <div id="gchat-connect-hint">
+                <div class="hint" style="margin-top: 6px">
+                  Sign in with the Google Workspace account that belongs to the spaces you want.
+                </div>
+                <div class="hint">
+                  On Google's permissions screen,
+                  <strong>select both Google Chat permissions</strong>. One lists your spaces here,
+                  the other lets Library Pulse add itself to the spaces you pick.
+                </div>
+              </div>
+              <div id="gchat-status" style="margin-top: 8px"></div>
+            </div>
+          </div>
         </div>
-        <div class="dash-row">
-          <span class="dash-label">File Key</span>
-          <span
-            class="dash-value"
-            id="dash-file-key"
-            style="font-family: &quot;SF Mono&quot;, monospace; font-size: 11px"
-            >—</span
+
+        <!-- Step 3: Select file — the file the plugin was opened in (display only) -->
+        <div class="step" id="step-file">
+          <div class="step-num pending" id="step-file-num">3</div>
+          <div class="step-content">
+            <div class="step-title">Select file</div>
+            <div class="step-desc">Notifications are set up for the file you have open.</div>
+
+            <div class="file-option selected" id="file-display" style="cursor: default">
+              <div class="file-info">
+                <div class="file-name" id="current-file-name">Loading…</div>
+                <div class="file-key" id="current-file-key" style="display: none"></div>
+              </div>
+              <span class="badge badge-success">Current file</span>
+            </div>
+
+            <!-- Automatic file identification. Figma hides the file id from
+                 Community plugins, so we resolve it from the file's own
+                 published styles/components via the backend. -->
+            <div class="hint" id="file-detect-status" style="display: none; margin-top: 6px"></div>
+            <button
+              class="btn btn-secondary btn-sm"
+              id="btn-file-retry"
+              onclick="retryFileDetection()"
+              style="display: none; margin-top: 8px"
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <!-- Step 4: The destination's targets — Slack channels, Google Chat
+             spaces or email addresses, whichever step 2 chose. -->
+        <div class="step" id="step-channels">
+          <div class="step-num pending" id="step-channels-num">4</div>
+          <div class="step-content">
+            <div class="step-title">
+              <span id="step-targets-name">Add channels, spaces or addresses</span>
+              <span
+                id="step-targets-range"
+                style="font-weight: 400; color: var(--figma-color-text-secondary, #666)"
+              ></span>
+            </div>
+            <div class="step-desc" id="step-targets-desc">
+              Depends on the destination you choose in step 2.
+            </div>
+
+            <div id="config-form" style="opacity: 0.5; pointer-events: none">
+              <div id="email-panel" style="display: none">
+                <div class="input-group" style="margin-bottom: 0">
+                  <label for="email-input">Email addresses</label>
+                  <textarea
+                    class="field-textarea"
+                    id="email-input"
+                    rows="3"
+                    spellcheck="false"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    aria-describedby="email-count email-error email-hint"
+                    placeholder="name@company.com, one per line or separated by commas"
+                  ></textarea>
+                </div>
+                <div class="field-count" id="email-count" aria-live="polite">0/5 addresses</div>
+                <div class="field-error" id="email-error" role="alert" style="display: none"></div>
+                <div class="hint" id="email-hint" style="margin-top: 6px">
+                  Each address gets a confirmation email and receives updates once it's confirmed.
+                  Any editor of this file can change this list.
+                </div>
+                <div class="hint" id="email-tz-hint"></div>
+              </div>
+
+              <div id="slack-panel" style="display: none">
+                <div class="channels-list" id="channels-list"></div>
+                <div
+                  class="channel-count"
+                  id="channel-count"
+                  aria-live="polite"
+                  style="display: none"
+                ></div>
+
+                <div class="channel-picker" id="channel-picker">
+                  <div class="input-group" style="margin-bottom: 0">
+                    <input
+                      type="text"
+                      id="channel-search"
+                      placeholder="Search channels…"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="channel-dropdown" id="channel-dropdown" style="display: none"></div>
+                </div>
+                <div class="hint" id="channels-hint" style="margin-top: 4px">
+                  Pick up to 3 channels. Private channels appear only if the Library Pulse bot has
+                  been added to them.
+                </div>
+              </div>
+
+              <!-- Google Chat spaces: the same picker as channels, over the
+                   spaces the signed-in account belongs to. -->
+              <div id="gchat-panel" style="display: none">
+                <div class="channels-list" id="spaces-list"></div>
+                <div
+                  class="channel-count"
+                  id="space-count"
+                  aria-live="polite"
+                  style="display: none"
+                ></div>
+
+                <div class="channel-picker" id="space-picker">
+                  <div class="input-group" style="margin-bottom: 0">
+                    <input
+                      type="text"
+                      id="space-search"
+                      placeholder="Search spaces…"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="channel-dropdown" id="space-dropdown" style="display: none"></div>
+                </div>
+                <div class="hint" id="spaces-hint" style="margin-top: 4px">
+                  Pick up to 3 spaces you're a member of. Library Pulse is added to each of them
+                  when you save.
+                </div>
+                <div class="hint" id="gchat-tz-hint"></div>
+              </div>
+
+              <!-- Custom message (optional, org-shared). On Slack it is an
+                   @-mention composer; on email it is a plain note. -->
+              <div
+                class="input-group"
+                id="note-group"
+                style="display: none; margin-top: 14px; margin-bottom: 0"
+              >
+                <label for="custom-message">Custom message (optional)</label>
+                <div class="channel-picker" id="mention-picker">
+                  <div
+                    class="composer-backdrop"
+                    id="custom-message-backdrop"
+                    aria-hidden="true"
+                  ></div>
+                  <textarea
+                    class="composer-input"
+                    id="custom-message"
+                    rows="3"
+                    maxlength="500"
+                    placeholder="Posted with every notification. Type @ and pick from the list to mention people or groups."
+                  ></textarea>
+                  <div class="channel-dropdown" id="mention-dropdown" style="display: none"></div>
+                </div>
+                <div class="hint" id="mention-hint" style="margin-top: 4px">
+                  Highlighted @names will be notified — pick them from the list after typing @. Any
+                  editor of this file can change this note.
+                </div>
+                <!-- Re-running Slack's install grants the new permissions, so
+                     it gets Slack's "Add to Slack" button too. -->
+                <button
+                  class="slack-add-button"
+                  id="btn-mention-reconnect"
+                  onclick="reconnectSlackForMentions()"
+                  style="display: none; margin-top: 6px"
+                ></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ════════════════════════════════════════ -->
+      <!--  DASHBOARD VIEW                         -->
+      <!-- ════════════════════════════════════════ -->
+      <div id="view-dashboard" class="view">
+        <div class="dash-heading">
+          <p class="subtitle" id="dash-subtitle">Publish notifications for this file.</p>
+          <span class="badge badge-success" id="dash-status-badge" style="display: none"
+            >Active</span
           >
         </div>
-        <div class="dash-row">
-          <span class="dash-label">Slack Workspace</span>
-          <span class="dash-value" id="dash-slack-workspace">—</span>
-        </div>
-        <div class="dash-row">
-          <span class="dash-label">Channels</span>
-          <span class="dash-value" id="dash-channels">—</span>
-        </div>
-        <div class="dash-row">
-          <span class="dash-label">Webhook</span>
-          <span class="dash-value" id="dash-webhook-status">—</span>
-        </div>
-      </div>
 
-      <div class="btn-row" style="margin-top: 16px">
-        <button class="btn btn-secondary" onclick="editConfig()">Edit</button>
-        <button class="btn btn-danger" onclick="deleteConfig()">Remove</button>
+        <!-- Reconnect banner (shown when delivery_status !== 'ok') -->
+        <div class="card" id="dash-reconnect-banner" style="display: none">
+          <div class="banner-title" id="dash-reconnect-title">Reconnect needed</div>
+          <div class="banner-desc" id="dash-reconnect-desc"></div>
+          <button
+            class="btn btn-secondary btn-sm"
+            id="dash-reconnect-btn"
+            style="display: none; margin-top: 8px"
+          ></button>
+          <!-- Reconnecting Slack re-runs its install, so it gets Slack's
+               "Add to Slack" button (shown for slack_revoked only). -->
+          <button
+            class="slack-add-button"
+            id="dash-slack-add"
+            onclick="reconnectSlack()"
+            style="display: none; margin-top: 8px"
+          ></button>
+          <!-- Reconnecting Google Chat is a Google sign-in, so it gets
+               Google's button too (shown for google_revoked only). -->
+          <button
+            class="gsi-material-button"
+            id="dash-google-signin"
+            onclick="reconnectGoogle()"
+            style="display: none; margin-top: 8px"
+          >
+            <div class="gsi-material-button-state"></div>
+            <div class="gsi-material-button-content-wrapper">
+              <div class="gsi-material-button-icon">
+                <svg
+                  version="1.1"
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 48 48"
+                  xmlns:xlink="http://www.w3.org/1999/xlink"
+                  style="display: block"
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  ></path>
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  ></path>
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  ></path>
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  ></path>
+                  <path fill="none" d="M0 0h48v48H0z"></path>
+                </svg>
+              </div>
+              <span class="gsi-material-button-contents">Sign in with Google</span>
+              <span style="display: none">Sign in with Google</span>
+            </div>
+          </button>
+        </div>
+
+        <div class="card">
+          <div class="dash-row">
+            <span class="dash-label">Figma File</span>
+            <span class="dash-value" id="dash-file-name">—</span>
+          </div>
+          <div class="dash-row">
+            <span class="dash-label">File Key</span>
+            <span
+              class="dash-value"
+              id="dash-file-key"
+              style="font-family: var(--lp-mono); font-size: 11px"
+              >—</span
+            >
+          </div>
+          <div class="dash-row">
+            <span class="dash-label">Destination</span>
+            <span class="dash-value" id="dash-slack-workspace">—</span>
+          </div>
+          <div class="dash-row" id="dash-channels-row">
+            <span class="dash-label" id="dash-channels-label">Channels</span>
+            <span class="dash-value" id="dash-channels">—</span>
+          </div>
+          <div class="dash-row dash-row-stack" id="dash-recipients-row" style="display: none">
+            <span class="dash-label">Recipients</span>
+            <ul class="recipient-list" id="dash-recipients"></ul>
+          </div>
+          <div class="dash-row" id="dash-timezone-row" style="display: none">
+            <span class="dash-label">Time zone</span>
+            <span class="dash-value" id="dash-timezone"></span>
+          </div>
+          <div class="dash-row dash-row-stack" id="dash-note-row" style="display: none">
+            <span class="dash-label">Team note</span>
+            <span class="dash-value" id="dash-note">—</span>
+          </div>
+        </div>
+
+        <div class="hint" id="dash-shared-note" style="margin-top: 8px"></div>
       </div>
-    </div>
+    </main>
+
+    <!-- ════════════════════════════════════════ -->
+    <!--  STICKY FOOTER — primary action per view  -->
+    <!-- ════════════════════════════════════════ -->
+    <footer class="app-footer" id="app-footer" style="display: none">
+      <div id="footer-setup" class="footer-group">
+        <button class="btn btn-primary" id="btn-save" onclick="saveConfig()" disabled>
+          Save &amp; Activate
+        </button>
+      </div>
+      <div id="footer-dashboard" class="footer-group" style="display: none">
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btn-edit-config" onclick="editConfig()">
+            Edit channels
+          </button>
+          <button class="btn btn-secondary" id="btn-toggle-active" onclick="toggleActive()">
+            Disable
+          </button>
+        </div>
+        <button
+          class="btn btn-link-danger"
+          id="btn-remove-figma"
+          onclick="removeFigmaConnection(this)"
+          style="display: none"
+        >
+          Remove Figma connection
+        </button>
+      </div>
+    </footer>
 
     <!-- ════════════════════════════════════════ -->
     <!--  JAVASCRIPT                             -->
@@ -575,6 +1611,81 @@
       // Slack channel ID format (public C…, private G…, DM D…, MPIM MP…).
       // Keep in sync with backend/lib/validators.js SLACK_CHANNEL_ID.
       const SLACK_CHANNEL_ID_RE = /^(C|G|D|MP)[A-Z0-9]{6,20}$/;
+
+      // Email destination: at most this many addresses per file. Keep in sync
+      // with backend/lib/validators.js EMAIL_RECIPIENTS_MAX.
+      const EMAIL_MAX = 5;
+      // Google Chat destination: at most this many spaces per file. Keep in
+      // sync with backend/lib/validators.js GCHAT_SPACES_MAX.
+      const GCHAT_SPACES_MAX = 3;
+      // Chat names spaces "spaces/<id>". Keep in sync with the backend.
+      const GCHAT_SPACE_NAME_RE = /^spaces\/[A-Za-z0-9_-]{1,128}$/;
+
+      // How each destination is named in copy, and what it targets.
+      const DEST_NAMES = { slack: "Slack", email: "email", gchat: "Google Chat" };
+      const DEST_TARGETS = {
+        slack: "Slack channels",
+        email: "Email recipients",
+        gchat: "Google Chat spaces",
+      };
+
+      // Step 4's copy per destination (step 2 decides which one shows; "none"
+      // is first-time setup before a destination is picked).
+      const TARGETS_COPY = {
+        none: {
+          name: "Add channels, spaces or addresses",
+          range: "",
+          desc: "Depends on the destination you choose in step 2.",
+          notePlaceholder: "",
+        },
+        slack: {
+          name: "Add Slack channels",
+          range: "(1–3)",
+          desc: "Choose where publish notifications get posted.",
+          notePlaceholder:
+            "Posted with every notification. Type @ and pick from the list to mention people or groups.",
+        },
+        email: {
+          name: "Add email addresses",
+          range: "(1–5)",
+          desc: "Choose who gets an email when the library is published.",
+          notePlaceholder: "Included in every email.",
+        },
+        gchat: {
+          name: "Add Google Chat spaces",
+          range: "(1–3)",
+          desc: "Choose the spaces where publish updates get posted.",
+          notePlaceholder: "Posted with every update.",
+        },
+      };
+
+      // Inline icons for the pickers (static markup, currentColor stroke) —
+      // replaces the lock/users emoji so all picker glyphs share one family.
+      const ICON_LOCK =
+        '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="5.2" width="8" height="5.3" rx="1"/><path d="M4 5V3.8a2 2 0 0 1 4 0V5"/></svg>';
+      const ICON_USERS =
+        '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="4.2" cy="4" r="1.8"/><path d="M1.5 10c.3-2 1.5-3 2.7-3s2.4 1 2.7 3"/><circle cx="8.6" cy="4.4" r="1.5"/><path d="M8.2 7.2c1.1.1 2 1 2.3 2.8"/></svg>';
+
+      // Slack's official "Add to Slack" button, byte for byte: the images
+      // Slack serves at platform.slack-edge.com/img/add_to_slack.png and
+      // add_to_slack@2x.png, which Slack's own SDKs (@slack/oauth, Bolt for
+      // Python) show on their install pages as <img alt="Add to Slack"
+      // width="139" height="40"> with a 1x/2x srcset. Embedded because the
+      // plugin can't load images from other domains.
+      const ADD_TO_SLACK_1X =
+        "data:image/png;base64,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";
+      const ADD_TO_SLACK_2X =
+        "data:image/png;base64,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";
+
+      function addToSlackImage() {
+        const img = document.createElement("img");
+        img.alt = "Add to Slack";
+        img.width = 139;
+        img.height = 40;
+        img.src = ADD_TO_SLACK_1X;
+        img.srcset = `${ADD_TO_SLACK_1X} 1x, ${ADD_TO_SLACK_2X} 2x`;
+        return img;
+      }
 
       // Convenience wrapper. Config calls carry a signed bearer session token (minted
       // after Figma OAuth); the backend derives the user identity from it, so a
@@ -593,14 +1704,40 @@
         fileKey: null,
         fileName: null,
         currentUser: null,
+        // "slack" | "email" | "gchat" | null (nothing chosen yet in first-time setup).
+        destination: null,
         slackConnected: false,
         slackTeamId: null,
         slackTeamName: null,
+        // Google Chat: the Google account that signed in (lib/google-installations.js).
+        gchatConnected: false,
+        gchatInstallationId: null,
+        gchatEmail: null,
+        spaces: [],
+        allSpaces: [],
+        spacesLoaded: false,
+        spacesLoading: false,
+        spacesError: null,
+        spacesForKey: null,
+        spacesTruncated: false,
         figmaConnected: false,
         sessionToken: null,
-        fileOption: "current",
         channels: [],
         configId: null,
+        isOwner: false,
+        currentConfig: null,
+        allChannels: [],
+        channelsLoaded: false,
+        channelsLoading: false,
+        channelsError: null,
+        channelsForKey: null,
+        customMentions: [],
+        mentionDir: null,
+        mentionDirLoading: false,
+        mentionDirError: null,
+        mentionDirForKey: null,
+        mentionDirTruncated: false,
+        channelsTruncated: false,
       };
 
       // ── Figma plugin message bus ──
@@ -636,7 +1773,7 @@
             app.fileName = msg.fileName;
             app.currentUser = msg.currentUser;
             document.getElementById("current-file-name").textContent = msg.fileName || "Untitled";
-            document.getElementById("current-file-key").textContent = msg.fileKey || "—";
+            setFileKeyDisplay(msg.fileKey || null);
             initialize();
             break;
 
@@ -645,6 +1782,10 @@
               storageCallbacks[msg.key](msg.value);
               delete storageCallbacks[msg.key];
             }
+            break;
+
+          case "asset-keys":
+            handleAssetKeys(Array.isArray(msg.candidates) ? msg.candidates : []);
             break;
         }
       };
@@ -656,19 +1797,24 @@
         if (app.initialized) return;
         app.initialized = true;
 
-        // Check stored auth state. Read all three in parallel — these are
-        // postMessage round-trips to the sandbox; doing them sequentially added
-        // three hops of latency before the Figma tab could open.
-        const [slackData, figmaData, savedConfig] = await Promise.all([
+        // Read stored auth in parallel (postMessage round-trips to the sandbox).
+        const [slackData, figmaData, googleData] = await Promise.all([
           getStorage("slack_auth"),
           getStorage("figma_auth"),
-          getStorage("config_id"),
+          getStorage("google_auth"),
         ]);
 
         if (slackData) {
           app.slackConnected = true;
           app.slackTeamId = slackData.slack_team_id;
           app.slackTeamName = slackData.slack_team_name;
+          // Someone who already connected Slack here keeps it as the default.
+          app.destination = "slack";
+        }
+        if (googleData && googleData.google_installation_id) {
+          app.gchatConnected = true;
+          app.gchatInstallationId = googleData.google_installation_id;
+          app.gchatEmail = googleData.google_email || null;
         }
 
         if (figmaData && figmaData.session_token) {
@@ -676,42 +1822,36 @@
           app.sessionToken = figmaData.session_token;
         }
 
-        // If a Figma session token is already stored, validate it with a cheap
-        // authenticated call BEFORE deciding whether to auto-connect. This is
-        // what makes the "already connected" case correct: a still-valid session
-        // shows the connected banner and does NOT reopen the OAuth tab, while an
-        // expired/invalid one is cleared so auto-connect can re-run.
-        if (app.sessionToken) {
+        // Source of truth is the CURRENT FILE, not a cached config id. With a
+        // stored session, ask the backend for this file's shared config: a config
+        // jumps straight to the shared view, no config falls through to setup, and
+        // a 401 clears the session so auto-connect re-runs.
+        if (app.sessionToken && app.fileKey) {
           try {
-            const res = await api(`/api/config`);
+            const res = await api(`/api/config?fileKey=${encodeURIComponent(app.fileKey)}`);
             if (res.status === 401) {
               app.figmaConnected = false;
               app.sessionToken = null;
               setStorage("figma_auth", null);
-            } else if (savedConfig) {
-              // Session is valid AND we saved a config before → jump to dashboard.
+            } else if (res.ok) {
               const data = await readJson(res);
-              const config = (data.configurations || []).find((c) => c.id === savedConfig);
-              if (config && config.is_active) {
-                app.configId = config.id;
-                showDashboard(config);
+              if (data.config) {
+                showSharedConfig(data.config, data.isOwner === true);
                 return;
               }
             }
+            // Other statuses (e.g. figma_reauth_required) fall through to setup,
+            // where the Figma banner / reconnect guides the user.
           } catch (e) {
-            // Network hiccup — keep the stored session and show "connected"
-            // optimistically rather than forcing a needless re-auth.
-            console.warn("Session validation skipped (network):", e);
+            // Network hiccup — show setup rather than forcing a needless re-auth.
+            console.warn("Config load skipped (network):", e);
           }
         }
 
-        // Show setup
         updateSetupState();
         showView("setup");
 
-        // Auto-connect on open — but only when NOT already connected. A valid
-        // stored session shows "Figma connected as …" with no re-prompt;
-        // otherwise start the one-time OAuth.
+        // Auto-connect on open — but only when NOT already connected.
         if (app.figmaConnected) {
           markFigmaConnected();
         } else {
@@ -724,38 +1864,506 @@
         app.view = name;
         document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
         document.getElementById(`view-${name}`).classList.add("active");
+
+        // Persistent chrome: the sticky footer's action group and the
+        // dashboard's status badge are toggled to match the active view.
+        const footer = document.getElementById("app-footer");
+        const footerSetup = document.getElementById("footer-setup");
+        const footerDash = document.getElementById("footer-dashboard");
+        const badge = document.getElementById("dash-status-badge");
+        if (name === "setup") {
+          footer.style.display = "block";
+          footerSetup.style.display = "block";
+          footerDash.style.display = "none";
+          badge.style.display = "none";
+          setSaveLabel();
+        } else if (name === "dashboard") {
+          footer.style.display = "block";
+          footerSetup.style.display = "none";
+          footerDash.style.display = "block";
+          badge.style.display = ""; // revert to .badge's inline-flex
+        } else {
+          // loading (or any other transient view): no footer, no badge.
+          footer.style.display = "none";
+          badge.style.display = "none";
+        }
+      }
+
+      // Footer primary-action label reflects context: first-time setup vs.
+      // editing a config that already exists.
+      function setSaveLabel() {
+        const btn = document.getElementById("btn-save");
+        if (btn) btn.textContent = app.configId ? "Save changes" : "Save & Activate";
+      }
+
+      // ── Automatic file identification ──
+      //
+      // Figma withholds figma.fileKey from public Community plugins, so the
+      // sandbox collects the publish keys of this file's OWN styles/components
+      // ("collect-asset-keys" → "asset-keys") and the backend resolves one of
+      // them to the containing file's key via the Figma REST API.
+      let detectInFlight = false;
+      let detectTimer = null;
+
+      function setFileKeyDisplay(key) {
+        const el = document.getElementById("current-file-key");
+        if (!el) return;
+        if (key) {
+          el.textContent = key;
+          el.style.display = "";
+        } else {
+          el.textContent = "";
+          el.style.display = "none";
+        }
+      }
+
+      // Show a status line under the file card, with an optional action button
+      // ("retry" re-scans; "reconnect" re-runs Figma OAuth to pick up the
+      // library_assets:read scope, then re-scans).
+      function setDetectStatus(message, isWarn, action, busy) {
+        const el = document.getElementById("file-detect-status");
+        const btn = document.getElementById("btn-file-retry");
+        if (!el || !btn) return;
+        if (message) {
+          // Busy states get the small spinner in front of the text — this
+          // was the one async state in the app without a spinner.
+          el.textContent = "";
+          if (busy) {
+            const sp = document.createElement("span");
+            sp.className = "spinner spinner-sm";
+            el.appendChild(sp);
+          }
+          el.appendChild(document.createTextNode(message));
+          el.style.display = "block";
+          el.style.color = isWarn ? "var(--lp-amber)" : "";
+        } else {
+          el.textContent = "";
+          el.style.display = "none";
+        }
+        if (!action) {
+          btn.style.display = "none";
+        } else {
+          btn.style.display = "inline-flex";
+          btn.textContent = action === "reconnect" ? "Reconnect Figma" : "Refresh";
+          btn.onclick = action === "reconnect" ? reconnectFigmaForDetection : retryFileDetection;
+        }
+      }
+
+      function startFileDetection() {
+        if (app.fileKey || detectInFlight || !app.sessionToken) return;
+        detectInFlight = true;
+        setDetectStatus("Identifying this file…", false, null, true);
+        parent.postMessage({ pluginMessage: { type: "collect-asset-keys" } }, "*");
+        detectTimer = setTimeout(() => {
+          if (detectInFlight) {
+            detectInFlight = false;
+            setDetectStatus("Couldn't scan this file. Tap Refresh to try again.", true, "retry");
+          }
+        }, 20000);
+      }
+
+      function retryFileDetection() {
+        detectInFlight = false;
+        if (detectTimer) clearTimeout(detectTimer);
+        startFileDetection();
+      }
+
+      function reconnectFigmaForDetection() {
+        // Re-run the Figma OAuth so the token picks up the newly approved
+        // scope, then re-scan.
+        app.figmaConnected = false;
+        startFigmaAuto(() => retryFileDetection());
+      }
+
+      async function handleAssetKeys(candidates) {
+        if (!detectInFlight) return;
+        if (detectTimer) clearTimeout(detectTimer);
+
+        if (!candidates.length) {
+          detectInFlight = false;
+          setDetectStatus(
+            "This library hasn't been published yet. Publish it once (Assets → Publish library), then tap Refresh.",
+            true,
+            "retry",
+          );
+          return;
+        }
+
+        try {
+          const res = await api(`/api/figma/resolve-file`, {
+            method: "POST",
+            body: JSON.stringify({ candidates: candidates.slice(0, 10) }),
+          });
+          const data = await readJson(res);
+          detectInFlight = false;
+
+          if (res.ok && data.fileKey) {
+            app.fileKey = data.fileKey;
+            setFileKeyDisplay(data.fileKey);
+            setDetectStatus(null, false, null);
+            updateSetupState();
+            // A teammate may have set this file up already → shared view.
+            await lookupSharedConfig(data.fileKey);
+            return;
+          }
+          if (res.ok && !data.fileKey) {
+            setDetectStatus(
+              "This library hasn't been published yet. Publish it once (Assets → Publish library), then tap Refresh.",
+              true,
+              "retry",
+            );
+            return;
+          }
+          // 401 = the stored plugin session expired (sessions last 30 days) or
+          // is invalid. Refresh can't fix that, so clear it and re-run the
+          // automatic Figma connect; markFigmaConnected() restarts detection
+          // with the new session once the browser confirmation completes.
+          if (res.status === 401) {
+            app.sessionToken = null;
+            app.figmaConnected = false;
+            setStorage("figma_auth", null);
+            updateSetupState();
+            setDetectStatus(
+              "Your Figma sign-in expired. Confirm access in the browser tab that opens — this file is identified automatically afterwards.",
+              false,
+              null,
+            );
+            startFigmaAuto();
+            return;
+          }
+          if (data.error === "figma_reauth_required") {
+            setDetectStatus(
+              "File detection needs Figma's updated permission. Reconnect Figma to grant it — if that fails, Figma is still reviewing the update; try again later.",
+              true,
+              "reconnect",
+            );
+            return;
+          }
+          if (data.error === "figma_not_connected") {
+            setDetectStatus(
+              "Your Figma connection is missing. Reconnect Figma to identify this file.",
+              true,
+              "reconnect",
+            );
+            return;
+          }
+          setDetectStatus(
+            `Couldn't identify this file (error ${res.status}). Tap Refresh to try again.`,
+            true,
+            "retry",
+          );
+        } catch (e) {
+          detectInFlight = false;
+          setDetectStatus(
+            "Network hiccup while identifying this file. Tap Refresh.",
+            true,
+            "retry",
+          );
+        }
+      }
+
+      async function lookupSharedConfig(fileKey) {
+        try {
+          const res = await api(`/api/config?fileKey=${encodeURIComponent(fileKey)}`);
+          if (res.ok) {
+            const data = await readJson(res);
+            if (data.config) showSharedConfig(data.config, data.isOwner === true);
+          }
+        } catch (e) {
+          // Best-effort; setup continues and Save surfaces real errors.
+        }
+      }
+
+      // ── Destination (step 2) ──
+      // One destination per file. Picking Slack reveals its Connect button;
+      // email has nothing to connect, so choosing it completes the step.
+      function selectDestination(dest) {
+        if (!(dest in DEST_NAMES) || !app.figmaConnected) return;
+        if (app.destination === dest) return;
+        app.destination = dest;
+        closeDropdown();
+        closeSpaceDropdown();
+        hideMentionDropdown();
+        updateSetupState();
+        if (dest === "slack") renderChannels();
+        if (dest === "gchat") renderSpaces();
+      }
+
+      // Paint step 2's radio group and everything that follows the choice:
+      // which connect affordance shows, and step 4's panel and copy.
+      function renderDestination() {
+        const options = Array.from(document.querySelectorAll("#dest-list .dest-option"));
+        let tabStop = null;
+        for (const btn of options) {
+          const checked = btn.dataset.dest === app.destination;
+          btn.disabled = !app.figmaConnected;
+          btn.setAttribute("aria-checked", checked ? "true" : "false");
+          btn.tabIndex = -1;
+          if (!btn.disabled && (checked || !tabStop)) tabStop = checked ? btn : tabStop || btn;
+        }
+        // Radio-group keyboard model: one tab stop (the chosen row, or the
+        // first available one); arrow keys move between rows.
+        const chosen = options.find((b) => !b.disabled && b.dataset.dest === app.destination);
+        if (chosen || tabStop) (chosen || tabStop).tabIndex = 0;
+
+        const isEmail = app.destination === "email";
+        const isSlack = app.destination === "slack";
+        const isGchat = app.destination === "gchat";
+        const show = (id, on) => {
+          document.getElementById(id).style.display = on ? "block" : "none";
+        };
+        show("slack-connect", isSlack);
+        show("email-connect-note", isEmail);
+        show("gchat-connect", isGchat);
+        show("slack-panel", isSlack);
+        show("email-panel", isEmail);
+        show("gchat-panel", isGchat);
+        // Nothing chosen yet → step 4 has nothing to ask.
+        show("note-group", isSlack || isEmail || isGchat);
+
+        const copy = TARGETS_COPY[app.destination in TARGETS_COPY ? app.destination : "none"];
+        document.getElementById("step-targets-name").textContent = copy.name;
+        document.getElementById("step-targets-range").textContent = copy.range;
+        document.getElementById("step-targets-desc").textContent = copy.desc;
+        document.getElementById("custom-message").placeholder = copy.notePlaceholder;
+        document.getElementById("email-tz-hint").textContent =
+          `Publish times in emails use your time zone (${currentTimezone()}).`;
+        document.getElementById("gchat-tz-hint").textContent =
+          `Publish times in Chat use your time zone (${currentTimezone()}).`;
+
+        updateMentionHint();
+        renderComposerHighlights();
+        if (isEmail) renderEmailState();
+      }
+
+      function onDestinationKeydown(e) {
+        const keys = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"];
+        if (!keys.includes(e.key)) return;
+        const enabled = Array.from(document.querySelectorAll("#dest-list .dest-option")).filter(
+          (b) => !b.disabled,
+        );
+        const at = enabled.indexOf(document.activeElement);
+        if (at === -1 || enabled.length < 2) return;
+        e.preventDefault();
+        const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+        const next = enabled[(at + step + enabled.length) % enabled.length];
+        selectDestination(next.dataset.dest);
+        next.focus();
+      }
+
+      // Browsers still report a few zones under the names they had before
+      // they were renamed; show (and store) the current name.
+      const ZONE_RENAMES = {
+        "Asia/Calcutta": "Asia/Kolkata",
+        "Asia/Katmandu": "Asia/Kathmandu",
+        "Asia/Saigon": "Asia/Ho_Chi_Minh",
+        "Asia/Rangoon": "Asia/Yangon",
+        "Europe/Kiev": "Europe/Kyiv",
+        "Atlantic/Faeroe": "Atlantic/Faroe",
+      };
+
+      // The zone publish times are shown in for an email config: whoever saves
+      // the list sets it, from their own browser.
+      function currentTimezone() {
+        try {
+          const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+          return Object.prototype.hasOwnProperty.call(ZONE_RENAMES, zone)
+            ? ZONE_RENAMES[zone]
+            : zone;
+        } catch (_) {
+          return "UTC";
+        }
       }
 
       // ── Setup state management ──
       function updateSetupState() {
-        const slackNum = document.getElementById("step-slack-num");
-        const configNum = document.getElementById("step-config-num");
+        const destNum = document.getElementById("step-dest-num");
+        const slackBtn = document.getElementById("btn-connect-slack");
+        const fileNum = document.getElementById("step-file-num");
+        const channelsNum = document.getElementById("step-channels-num");
         const configForm = document.getElementById("config-form");
 
-        // Step 1 — Slack
-        if (app.slackConnected) {
-          slackNum.className = "step-num done";
-          slackNum.textContent = "✓";
-          const slackBtn = document.getElementById("btn-connect-slack");
-          slackBtn.textContent = `Connected to ${app.slackTeamName || "Slack"}`;
-          slackBtn.disabled = true;
-        } else {
-          slackNum.className = "step-num active";
-          slackNum.textContent = "1";
-        }
+        // Step 1 (Connect Figma) is driven by startFigmaAuto / markFigmaConnected /
+        // figmaBannerError, which own the #figma-banner-icon states.
 
-        // Step 2 — Configure unlocks once Slack is connected AND Figma has finished
-        // connecting automatically.
-        if (app.slackConnected && app.figmaConnected) {
-          configNum.className = "step-num active";
+        // Step 2 — destination — unlocks only once Figma (step 1) is connected.
+        // Done when email is chosen, or Slack is chosen and its workspace is
+        // connected.
+        const destReady =
+          app.destination === "email" ||
+          (app.destination === "slack" && app.slackConnected) ||
+          (app.destination === "gchat" && app.gchatConnected);
+        if (destReady) {
+          destNum.className = "step-num done";
+          destNum.textContent = "✓";
+        } else {
+          destNum.className = app.figmaConnected ? "step-num active" : "step-num pending";
+          destNum.textContent = "2";
+        }
+        // Slack's "Add to Slack" image is never relabelled; once connected, a
+        // status button names the workspace instead.
+        const slackConnectedEl = document.getElementById("slack-connected");
+        if (app.slackConnected) {
+          slackConnectedEl.textContent = `Connected to ${app.slackTeamName || "Slack"}`;
+          slackConnectedEl.style.display = "";
+          slackBtn.style.display = "none";
+        } else {
+          slackConnectedEl.style.display = "none";
+          slackBtn.style.display = "";
+          slackBtn.disabled = !app.figmaConnected;
+        }
+        // Google's sign-in button keeps its own label; once signed in, a
+        // status button names the account instead.
+        const gchatBtn = document.getElementById("btn-connect-gchat");
+        const gchatConnectedEl = document.getElementById("gchat-connected");
+        if (app.gchatConnected) {
+          gchatConnectedEl.textContent = `Connected as ${app.gchatEmail || "your Google account"}`;
+          gchatConnectedEl.style.display = "";
+          gchatBtn.style.display = "none";
+          document.getElementById("gchat-connect-hint").style.display = "none";
+        } else {
+          gchatConnectedEl.style.display = "none";
+          gchatBtn.style.display = "";
+          gchatBtn.disabled = !app.figmaConnected;
+          document.getElementById("gchat-connect-hint").style.display = "block";
+        }
+        renderDestination();
+
+        // Step 3 — Select file — auto-satisfied once the file key is known
+        // (provided directly by Figma for private installs, or resolved from
+        // the file's published assets — see startFileDetection).
+        const connected = destReady && app.figmaConnected;
+        const fileReady = connected && !!app.fileKey;
+        fileNum.className = fileReady
+          ? "step-num done"
+          : connected
+            ? "step-num active"
+            : "step-num pending";
+        fileNum.textContent = fileReady ? "✓" : "3";
+
+        // Step 4 — channels or addresses — unlocks once the file step (step 3)
+        // is satisfied. `inert` keeps the locked form out of the tab order too.
+        if (fileReady) {
+          channelsNum.className = "step-num active";
           configForm.style.opacity = "1";
           configForm.style.pointerEvents = "auto";
         } else {
-          configNum.className = "step-num pending";
+          channelsNum.className = "step-num pending";
           configForm.style.opacity = "0.5";
           configForm.style.pointerEvents = "none";
         }
+        configForm.inert = !fileReady;
 
+        updateSaveButton();
+      }
+
+      // ── Email addresses (step 4, email destination) ──
+      //
+      // Same rule as the backend (backend/lib/validators.js isValidEmail —
+      // tests/email-validation-parity.test.js pins the two together): the
+      // shape browsers accept for <input type="email">, plus a dot in the
+      // domain and the usual length caps.
+      function isValidEmail(v) {
+        if (typeof v !== "string" || v.length === 0 || v.length > 254) return false;
+        const at = v.lastIndexOf("@");
+        if (at < 1 || at === v.length - 1) return false;
+        const local = v.slice(0, at);
+        const domain = v.slice(at + 1);
+        if (local.length > 64 || !/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+        const labels = domain.split(".");
+        if (labels.length < 2) return false;
+        return labels.every(
+          (label) =>
+            /^[a-zA-Z0-9-]{1,63}$/.test(label) && !label.startsWith("-") && !label.endsWith("-"),
+        );
+      }
+
+      // Split what was typed into addresses: separated by commas, semicolons
+      // or whitespace, lower-cased, duplicates counted once.
+      function parseEmailInput(text) {
+        const tokens = String(text || "")
+          .split(/[\s,;]+/)
+          .filter(Boolean);
+        const valid = [];
+        const invalid = [];
+        let duplicates = 0;
+        for (const raw of tokens) {
+          const email = raw.toLowerCase();
+          if (!isValidEmail(email)) {
+            if (!invalid.includes(raw)) invalid.push(raw);
+          } else if (valid.includes(email)) {
+            duplicates++;
+          } else {
+            valid.push(email);
+          }
+        }
+        return { valid, invalid, duplicates };
+      }
+
+      // The address being typed right now (the one under the caret), or "".
+      // It isn't judged until the user moves on — nobody wants "not a valid
+      // address" while they're halfway through typing one.
+      function tokenAtCaret(ta) {
+        if (document.activeElement !== ta || ta.selectionStart !== ta.selectionEnd) return "";
+        const caret = ta.selectionStart;
+        const before = /[^\s,;]*$/.exec(ta.value.slice(0, caret))[0];
+        const after = /^[^\s,;]*/.exec(ta.value.slice(caret))[0];
+        return before ? before + after : "";
+      }
+
+      // Counter, error line and field state for the address box.
+      function renderEmailState() {
+        const ta = document.getElementById("email-input");
+        const count = document.getElementById("email-count");
+        const error = document.getElementById("email-error");
+        if (!ta || !count || !error) return;
+
+        const parsed = parseEmailInput(ta.value);
+        const typing = tokenAtCaret(ta);
+        const flagged = parsed.invalid.filter((t) => t !== typing);
+        const n = parsed.valid.length;
+        const over = n > EMAIL_MAX;
+
+        let text = `${n}/${EMAIL_MAX} addresses`;
+        if (over) {
+          text += `. Remove ${n - EMAIL_MAX} to continue.`;
+        } else if (n === EMAIL_MAX) {
+          text += ". Remove one to add another.";
+        } else if (parsed.duplicates > 0) {
+          text += ` (${parsed.duplicates} ${parsed.duplicates === 1 ? "duplicate" : "duplicates"} counted once)`;
+        }
+        count.textContent = text;
+        count.classList.toggle("over", over);
+
+        if (flagged.length) {
+          const shown = flagged.slice(0, 3).join(", ");
+          const more = flagged.length > 3 ? ` and ${flagged.length - 3} more` : "";
+          error.textContent = `Not a valid address: ${shown}${more}`;
+          error.style.display = "block";
+        } else {
+          error.textContent = "";
+          error.style.display = "none";
+        }
+        ta.setAttribute("aria-invalid", flagged.length || over ? "true" : "false");
+        autosizeEmailInput();
+      }
+
+      // Grow the address box with what's in it, from its 3 starting lines up
+      // to 6, so a full list of five stays visible without scrolling.
+      function autosizeEmailInput() {
+        const ta = document.getElementById("email-input");
+        if (!ta || ta.offsetParent === null) return; // hidden: nothing to measure
+        const cs = getComputedStyle(ta);
+        const borders = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+        const padding = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+        const line = parseFloat(cs.lineHeight) || 18;
+        ta.style.height = "auto";
+        const wanted = ta.scrollHeight + borders;
+        ta.style.height = `${Math.min(wanted, line * 6 + padding + borders)}px`;
+      }
+
+      function onEmailInput() {
+        renderEmailState();
         updateSaveButton();
       }
 
@@ -823,7 +2431,7 @@
         if (!message) return;
         const span = document.createElement("span");
         span.style.fontSize = "11px";
-        span.style.color = isError ? "#cf222e" : "var(--figma-color-text-secondary,#999)";
+        span.style.color = isError ? "var(--lp-danger)" : "var(--figma-color-text-secondary,#666)";
         span.textContent = message;
         el.appendChild(span);
       }
@@ -837,7 +2445,7 @@
         }
       }
 
-      async function connectSlack() {
+      async function connectSlack(onDone) {
         const btn = document.getElementById("btn-connect-slack");
         if (!app.currentUser || !app.currentUser.id) {
           notify(
@@ -847,8 +2455,10 @@
           return;
         }
         const state = makeStateNonce();
+        // Slack's button image stays as Slack made it (its brand terms), so
+        // the button only disables; the status line says what's happening.
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner"></span> Connecting…';
+        setStatus("slack-status", "Opening Slack…", false);
 
         try {
           const res = await api(`/api/auth/slack`, {
@@ -881,11 +2491,11 @@
                 setStorage("slack_auth", statusData.data);
                 document.getElementById("slack-status").innerHTML = "";
                 notify("Slack connected!");
-                updateSetupState();
+                if (typeof onDone === "function") onDone();
+                else updateSetupState();
               } else if (statusData.status === "failed") {
                 clearInterval(pollTimer);
                 btn.disabled = false;
-                btn.textContent = "Connect to Slack";
                 setStatus("slack-status", "Authorization failed. Try again.", true);
               }
             } catch (e) {
@@ -898,18 +2508,290 @@
             if (pollTimer) {
               clearInterval(pollTimer);
               btn.disabled = false;
-              btn.textContent = "Connect to Slack";
               setStatus("slack-status", "Timed out. Please try again.", true);
             }
           }, 180000);
         } catch (e) {
           btn.disabled = false;
-          btn.textContent = "Connect to Slack";
           setStatus(
             "slack-status",
             e && e.message ? e.message : "Connection error. Check your network.",
             true,
           );
+        }
+      }
+
+      // ── Google sign-in (Google Chat destination) ──
+      // The same round trip as Slack: the backend records a pending session for
+      // our state nonce and returns Google's authorize URL; the browser does the
+      // sign-in and consent; we poll until the callback completes the session.
+      let googlePollTimer = null;
+
+      async function connectGoogle(onDone) {
+        const btn = document.getElementById("btn-connect-gchat");
+        if (!app.sessionToken) {
+          notify("Connect Figma first.", true);
+          return;
+        }
+        const state = makeStateNonce();
+        // Google's button keeps its "G" and label (its branding guidelines),
+        // so it only disables; the status line says what's happening.
+        btn.disabled = true;
+        setStatus("gchat-status", "Opening Google sign-in…", false);
+
+        try {
+          const res = await api(`/api/gchat/start`, {
+            method: "POST",
+            body: JSON.stringify({ state }),
+          });
+          const data = await readJson(res);
+          if (!res.ok || !data.url) {
+            throw new Error(
+              friendlyError(data.error) || `Couldn't start Google sign-in (HTTP ${res.status}).`,
+            );
+          }
+          openUrl(data.url);
+          setStatus("gchat-status", "Waiting for Google sign-in… (check your browser)", false);
+
+          if (googlePollTimer) clearInterval(googlePollTimer);
+          googlePollTimer = setInterval(async () => {
+            try {
+              const statusRes = await api(`/api/auth-status?state=${state}`);
+              const statusData = await readJson(statusRes);
+              if (statusData.status === "completed") {
+                clearInterval(googlePollTimer);
+                googlePollTimer = null;
+                app.gchatConnected = true;
+                app.gchatInstallationId = statusData.data.google_installation_id;
+                app.gchatEmail = statusData.data.google_email || null;
+                // A new account means a new space list.
+                app.spacesLoaded = false;
+                app.spacesForKey = null;
+                setStorage("google_auth", statusData.data);
+                document.getElementById("gchat-status").innerHTML = "";
+                notify("Google Chat connected!");
+                if (typeof onDone === "function") onDone();
+                else updateSetupState();
+              } else if (statusData.status === "failed") {
+                clearInterval(googlePollTimer);
+                googlePollTimer = null;
+                btn.disabled = false;
+                setStatus(
+                  "gchat-status",
+                  statusData.data?.error === "scopes_declined"
+                    ? "Library Pulse needs both Google Chat permissions. Sign in with Google again and select all the permissions Google lists."
+                    : "Sign-in failed. Try again.",
+                  true,
+                );
+              }
+            } catch (e) {
+              // Polling error — keep trying
+            }
+          }, 500);
+
+          setTimeout(() => {
+            if (googlePollTimer) {
+              clearInterval(googlePollTimer);
+              googlePollTimer = null;
+              btn.disabled = false;
+              setStatus("gchat-status", "Timed out. Please try again.", true);
+            }
+          }, 180000);
+        } catch (e) {
+          btn.disabled = false;
+          setStatus(
+            "gchat-status",
+            e && e.message ? e.message : "Connection error. Check your network.",
+            true,
+          );
+        }
+      }
+
+      // ── Google Chat spaces (step 4, Google Chat destination) ──
+      // Which account the picker should list: the one on an existing Google
+      // Chat config for this file, or the account that just signed in.
+      function spaceQuery() {
+        const savedOnGchat = app.configId && app.currentConfig?.destination === "gchat";
+        if (savedOnGchat)
+          return { key: `f:${app.fileKey}`, qs: `fileKey=${encodeURIComponent(app.fileKey)}` };
+        if (app.gchatInstallationId)
+          return {
+            key: `i:${app.gchatInstallationId}`,
+            qs: `installationId=${encodeURIComponent(app.gchatInstallationId)}`,
+          };
+        return null;
+      }
+
+      async function loadSpaces() {
+        const q = spaceQuery();
+        if (!q) return;
+        if (app.spacesLoading) return;
+        if (app.spacesLoaded && app.spacesForKey === q.key) return;
+
+        app.spacesLoading = true;
+        app.spacesError = null;
+        app.spacesForKey = q.key;
+        renderSpaceDropdown();
+        try {
+          const res = await api(`/api/gchat/spaces?${q.qs}`);
+          const data = await readJson(res);
+          if (!res.ok) {
+            if (data.error === "google_reauth_required" && isOwnGoogleSignIn(q)) {
+              forgetGoogleSignIn();
+            }
+            throw new Error(friendlyError(data.error) || "Couldn't load spaces");
+          }
+          app.allSpaces = Array.isArray(data.spaces) ? data.spaces : [];
+          app.spacesTruncated = data.truncated === true;
+          app.spacesLoaded = true;
+          const hint = document.getElementById("spaces-hint");
+          if (hint && app.spacesTruncated) {
+            hint.textContent =
+              "You're in more spaces than can be listed; search by name to find the rest.";
+          }
+        } catch (e) {
+          app.spacesError = e && e.message ? e.message : "Couldn't load spaces";
+        } finally {
+          app.spacesLoading = false;
+          renderSpaceDropdown();
+        }
+      }
+
+      // Whether a failed space list used the Google sign-in saved here: the
+      // account signed in with in setup, or the file's account when it is the
+      // same one. (A file set up with someone else's account recovers from
+      // the dashboard's "Google Chat disconnected" banner instead.)
+      function isOwnGoogleSignIn(q) {
+        return (
+          !!app.gchatInstallationId &&
+          (q.key === `i:${app.gchatInstallationId}` ||
+            app.currentConfig?.google_installation_id === app.gchatInstallationId)
+        );
+      }
+
+      // The saved Google sign-in expired or was revoked. Kept, it would show
+      // "Connected as …" with Google's button hidden and leave no way to sign
+      // in again; forget it so the button comes back, with the reason below it.
+      function forgetGoogleSignIn() {
+        app.gchatConnected = false;
+        app.gchatInstallationId = null;
+        app.gchatEmail = null;
+        app.spacesLoaded = false;
+        app.spacesForKey = null;
+        setStorage("google_auth", null);
+        closeSpaceDropdown();
+        updateSetupState();
+        setStatus("gchat-status", friendlyError("google_reauth_required"), true);
+      }
+
+      function openSpaceDropdown() {
+        document.getElementById("space-dropdown").style.display = "block";
+        loadSpaces();
+        renderSpaceDropdown();
+      }
+
+      function closeSpaceDropdown() {
+        const dd = document.getElementById("space-dropdown");
+        if (dd) dd.style.display = "none";
+      }
+
+      function renderSpaceDropdown() {
+        const dd = document.getElementById("space-dropdown");
+        if (!dd || dd.style.display === "none") return;
+        dd.replaceChildren();
+
+        if (app.spacesLoading) return dd.appendChild(emptyRow("Loading spaces…"));
+        if (app.spacesError) return dd.appendChild(emptyRow(app.spacesError));
+
+        const filter = (document.getElementById("space-search").value || "").toLowerCase().trim();
+        const selected = new Set(app.spaces.map((s) => s.name));
+        const matches = app.allSpaces
+          .filter((s) => !selected.has(s.name))
+          .filter((s) => !filter || (s.displayName || "").toLowerCase().includes(filter))
+          .slice(0, 50);
+
+        if (matches.length === 0) {
+          return dd.appendChild(
+            emptyRow(app.allSpaces.length ? "No matching spaces" : "No spaces found"),
+          );
+        }
+
+        const atMax = app.spaces.length >= GCHAT_SPACES_MAX;
+        for (const sp of matches) {
+          const opt = document.createElement("div");
+          opt.className = "channel-option";
+          const name = document.createElement("span");
+          name.className = "ch-name";
+          name.textContent = sp.displayName || sp.name;
+          opt.append(name);
+          opt.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            if (atMax) return notify(`Maximum ${GCHAT_SPACES_MAX} spaces allowed`, true);
+            selectSpace(sp);
+          });
+          dd.appendChild(opt);
+        }
+      }
+
+      // Stored space entries are { name, display_name }; the picker's are
+      // { name, displayName }. Normalize to the in-memory selection shape.
+      function toSpaceSelection(sp) {
+        return {
+          name: sp.name,
+          display_name: sp.display_name || sp.displayName || "",
+        };
+      }
+
+      function selectSpace(sp) {
+        if (app.spaces.length >= GCHAT_SPACES_MAX) return;
+        if (app.spaces.some((x) => x.name === sp.name)) return;
+        if (!GCHAT_SPACE_NAME_RE.test(sp.name)) return; // defensive
+        app.spaces.push(toSpaceSelection(sp));
+        document.getElementById("space-search").value = "";
+        renderSpaces();
+        renderSpaceDropdown();
+        updateSaveButton();
+      }
+
+      function removeSpace(name) {
+        app.spaces = app.spaces.filter((s) => s.name !== name);
+        renderSpaces();
+        renderSpaceDropdown();
+        updateSaveButton();
+      }
+
+      function renderSpaces() {
+        // Pills via the DOM API — a space name is user data, never innerHTML.
+        const list = document.getElementById("spaces-list");
+        if (!list) return;
+        list.replaceChildren();
+        app.spaces.forEach((sp) => {
+          const pill = document.createElement("span");
+          pill.className = "channel-pill";
+          pill.textContent = sp.display_name || sp.name;
+          const remove = document.createElement("span");
+          remove.className = "remove";
+          remove.textContent = "×";
+          remove.title = "Remove space";
+          remove.setAttribute("role", "button");
+          remove.setAttribute("aria-label", `Remove ${sp.display_name || sp.name}`);
+          remove.addEventListener("click", () => removeSpace(sp.name));
+          pill.appendChild(remove);
+          list.appendChild(pill);
+        });
+
+        const n = app.spaces.length;
+        document.getElementById("space-picker").style.display =
+          n >= GCHAT_SPACES_MAX ? "none" : "block";
+        const count = document.getElementById("space-count");
+        if (count) {
+          count.style.display = n ? "block" : "none";
+          count.textContent =
+            n >= GCHAT_SPACES_MAX
+              ? `${GCHAT_SPACES_MAX}/${GCHAT_SPACES_MAX} spaces selected. Remove one to add another.`
+              : n
+                ? `${n}/${GCHAT_SPACES_MAX} spaces selected`
+                : "";
         }
       }
 
@@ -941,9 +2823,12 @@
           ? `Figma connected as ${name}`
           : "Figma connected";
         document.getElementById("figma-banner-desc").textContent =
-          "We'll watch your selected file and notify Slack when it's published.";
+          "We'll watch this file and send an update each time it's published.";
         document.getElementById("btn-figma-retry").style.display = "none";
         updateSetupState();
+        // With a session in hand, identify the file automatically (no-op when
+        // the sandbox already provided a key or a scan is in flight).
+        startFileDetection();
       }
 
       function figmaBannerError(message) {
@@ -955,9 +2840,10 @@
         document.getElementById("btn-figma-retry").style.display = "inline-flex";
       }
 
-      async function startFigmaAuto() {
+      async function startFigmaAuto(onDone) {
         if (app.figmaConnected) {
           markFigmaConnected();
+          if (typeof onDone === "function") onDone();
           return;
         }
         if (!app.currentUser || !app.currentUser.id) {
@@ -1002,6 +2888,7 @@
                 setStorage("figma_auth", statusData.data);
                 markFigmaConnected();
                 notify("Figma connected!");
+                if (typeof onDone === "function") onDone();
               } else if (statusData.status === "failed") {
                 clearInterval(figmaPollTimer);
                 figmaPollTimer = null;
@@ -1025,80 +2912,598 @@
         }
       }
 
-      // ── File selection ──
-      function selectFileOption(option) {
-        app.fileOption = option;
-        document.getElementById("opt-current").classList.toggle("selected", option === "current");
-        document.getElementById("opt-manual").classList.toggle("selected", option === "manual");
-        document.getElementById("manual-input-wrap").style.display =
-          option === "manual" ? "block" : "none";
-        updateSaveButton();
+      // ── Channel management ──
+      // Which workspace the picker should query: an existing config's file, or
+      // the just-connected Slack team during first-time setup.
+      function channelQuery() {
+        // A saved EMAIL config has no workspace of its own; when it is being
+        // switched to Slack the pickers use the workspace connected here.
+        const savedOnSlack = app.configId && app.currentConfig?.destination !== "email";
+        if (savedOnSlack)
+          return { key: `f:${app.fileKey}`, qs: `fileKey=${encodeURIComponent(app.fileKey)}` };
+        if (app.slackTeamId)
+          return {
+            key: `t:${app.slackTeamId}`,
+            qs: `slackTeamId=${encodeURIComponent(app.slackTeamId)}`,
+          };
+        return null;
       }
 
-      // ── Channel management ──
-      function addChannel() {
-        const input = document.getElementById("input-channel");
-        const val = input.value.trim();
-        if (!val) return;
-        if (!SLACK_CHANNEL_ID_RE.test(val)) {
-          notify("Invalid Slack channel ID (expected C…, G…, D…, or MP…)", true);
-          return;
+      async function loadChannels() {
+        const q = channelQuery();
+        if (!q) return;
+        if (app.channelsLoading) return;
+        if (app.channelsLoaded && app.channelsForKey === q.key) return;
+
+        app.channelsLoading = true;
+        app.channelsError = null;
+        app.channelsForKey = q.key;
+        renderDropdown();
+        try {
+          const res = await api(`/api/slack/channels?${q.qs}`);
+          const data = await readJson(res);
+          if (!res.ok) throw new Error(friendlyError(data.error) || "Couldn't load channels");
+          app.allChannels = Array.isArray(data.channels) ? data.channels : [];
+          app.channelsTruncated = data.truncated === true;
+          app.channelsLoaded = true;
+          updateChannelsHint();
+          backfillChannelPrivacy();
+        } catch (e) {
+          app.channelsError = e && e.message ? e.message : "Couldn't load channels";
+        } finally {
+          app.channelsLoading = false;
+          renderDropdown();
         }
-        if (app.channels.length >= 3) {
-          notify("Maximum 3 channels allowed", true);
-          return;
+      }
+
+      // The live channel list is the truth for privacy: backfill channels saved
+      // before the flag was persisted, and catch public↔private conversions.
+      function backfillChannelPrivacy() {
+        if (!app.channelsLoaded) return;
+        let changed = false;
+        for (const sel of app.channels) {
+          const live = app.allChannels.find((c) => c.id === sel.id);
+          if (live && typeof live.is_private === "boolean" && sel.is_private !== live.is_private) {
+            sel.is_private = live.is_private;
+            changed = true;
+          }
         }
-        if (app.channels.some((c) => c.id === val)) {
-          notify("Channel already added", true);
-          return;
+        if (changed) renderChannels();
+      }
+
+      function openDropdown() {
+        document.getElementById("channel-dropdown").style.display = "block";
+        loadChannels();
+        renderDropdown();
+      }
+
+      function closeDropdown() {
+        const dd = document.getElementById("channel-dropdown");
+        if (dd) dd.style.display = "none";
+      }
+
+      function emptyRow(text) {
+        const d = document.createElement("div");
+        d.className = "channel-empty";
+        d.textContent = text;
+        return d;
+      }
+
+      function renderDropdown() {
+        const dd = document.getElementById("channel-dropdown");
+        if (!dd || dd.style.display === "none") return;
+        dd.replaceChildren();
+
+        if (app.channelsLoading) return dd.appendChild(emptyRow("Loading channels…"));
+        if (app.channelsError) return dd.appendChild(emptyRow(app.channelsError));
+
+        const filter = (document.getElementById("channel-search").value || "").toLowerCase().trim();
+        const selected = new Set(app.channels.map((c) => c.id));
+        const matches = app.allChannels
+          .filter((c) => !selected.has(c.id))
+          .filter((c) => !filter || (c.name || "").toLowerCase().includes(filter))
+          .slice(0, 50);
+
+        if (matches.length === 0) {
+          return dd.appendChild(
+            emptyRow(app.allChannels.length ? "No matching channels" : "No channels found"),
+          );
         }
-        app.channels.push({ id: val, name: `#${val}` });
-        input.value = "";
+
+        const atMax = app.channels.length >= 3;
+        for (const c of matches) {
+          const opt = document.createElement("div");
+          opt.className = "channel-option";
+          const icon = document.createElement("span");
+          icon.className = "ch-icon";
+          if (c.is_private) icon.innerHTML = ICON_LOCK;
+          else icon.textContent = "#";
+          const name = document.createElement("span");
+          name.className = "ch-name";
+          name.textContent = c.name || c.id;
+          const count = document.createElement("span");
+          count.className = "ch-count";
+          count.textContent = `${c.num_members || 0} members`;
+          opt.append(icon, name, count);
+          // mousedown (not click) fires before the input's blur, so the pick
+          // registers without the dropdown closing first.
+          opt.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            if (atMax) return notify("Maximum 3 channels allowed", true);
+            selectChannel(c);
+          });
+          dd.appendChild(opt);
+        }
+      }
+
+      // Stored channel entries are legacy string ids or { id, name, is_private? }
+      // objects; normalize to the in-memory selection shape.
+      function toChannelSelection(c) {
+        if (typeof c === "string") return { id: c };
+        const sel = { id: c.id, name: c.name };
+        if (typeof c.is_private === "boolean") sel.is_private = c.is_private;
+        return sel;
+      }
+
+      function selectChannel(c) {
+        if (app.channels.length >= 3) return;
+        if (app.channels.some((x) => x.id === c.id)) return;
+        if (!SLACK_CHANNEL_ID_RE.test(c.id)) return; // defensive
+        app.channels.push({
+          id: c.id,
+          name: (c.is_private ? "" : "#") + (c.name || c.id),
+          is_private: c.is_private === true,
+        });
+        document.getElementById("channel-search").value = "";
         renderChannels();
+        renderDropdown();
         updateSaveButton();
       }
 
       function removeChannel(id) {
         app.channels = app.channels.filter((c) => c.id !== id);
         renderChannels();
+        renderDropdown();
         updateSaveButton();
       }
 
       function renderChannels() {
-        // Build pills with the DOM API — never interpolate channel IDs into
-        // innerHTML. A malicious / mistyped channel ID containing `'` or `<`
-        // would otherwise become an XSS sink via the onclick attribute.
+        // Build pills with the DOM API — never interpolate channel data into
+        // innerHTML (a channel name could contain markup).
         const list = document.getElementById("channels-list");
         list.replaceChildren();
         app.channels.forEach((c) => {
           const pill = document.createElement("span");
           pill.className = "channel-pill";
-          pill.textContent = c.id;
+          if (c.is_private === true) {
+            const icon = document.createElement("span");
+            icon.className = "pill-icon";
+            icon.setAttribute("role", "img");
+            icon.setAttribute("aria-label", "Private channel");
+            icon.title = "Private channel";
+            icon.innerHTML = ICON_LOCK; // static markup constant — no channel data
+            pill.append(icon, document.createTextNode((c.name || c.id).replace(/^#/, "")));
+          } else {
+            pill.textContent = c.name || c.id;
+          }
           const remove = document.createElement("span");
           remove.className = "remove";
           remove.textContent = "×";
           remove.title = "Remove channel";
+          remove.setAttribute("role", "button");
+          remove.setAttribute("aria-label", `Remove ${c.name || c.id}`);
           remove.addEventListener("click", () => removeChannel(c.id));
           pill.appendChild(remove);
           list.appendChild(pill);
         });
 
-        // Hide add row if 3 channels
-        document.getElementById("channel-add-row").style.display =
-          app.channels.length >= 3 ? "none" : "flex";
+        // Hide the search once 3 channels are picked — the counter says why.
+        const n = app.channels.length;
+        document.getElementById("channel-picker").style.display = n >= 3 ? "none" : "block";
+        const count = document.getElementById("channel-count");
+        if (count) {
+          count.style.display = n ? "block" : "none";
+          count.textContent =
+            n >= 3
+              ? "3/3 channels selected. Remove one to add another."
+              : n
+                ? `${n}/3 channels selected`
+                : "";
+        }
       }
 
-      // Allow pressing Enter to add channel
-      document.addEventListener("DOMContentLoaded", () => {
-        const input = document.getElementById("input-channel");
-        if (input) {
-          input.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") addChannel();
-          });
+      // ── Custom message @-mention composer ──
+      //
+      // The textarea holds plain text with human-readable "@Label" mentions.
+      // Picking from the dropdown records { id, type, label } in
+      // app.customMentions; the backend swaps "@Label" for the real Slack
+      // token at delivery. Free-typed @text that was never picked stays plain
+      // text (and can never ping — the backend escapes it).
+      async function loadMentionDir() {
+        if (app.destination !== "slack") return; // mentions are a Slack concept
+        const q = channelQuery();
+        if (!q || app.mentionDirLoading) return;
+        if (app.mentionDir && app.mentionDirForKey === q.key) return;
+
+        app.mentionDirLoading = true;
+        app.mentionDirError = null;
+        app.mentionDirForKey = q.key;
+        try {
+          const res = await api(`/api/slack/mentions?${q.qs}`);
+          const data = await readJson(res);
+          if (!res.ok) throw new Error(data.error || "mentions_load_failed");
+          app.mentionDir = {
+            users: Array.isArray(data.users) ? data.users : [],
+            usergroups: Array.isArray(data.usergroups) ? data.usergroups : [],
+          };
+          app.mentionDirTruncated = data.truncated === true;
+        } catch (e) {
+          app.mentionDir = null;
+          app.mentionDirError = e && e.message ? e.message : "mentions_load_failed";
+        } finally {
+          app.mentionDirLoading = false;
+          renderMentionDropdown();
+          updateMentionHint();
         }
-        const fileInput = document.getElementById("input-file-id");
-        if (fileInput) {
-          fileInput.addEventListener("input", () => updateSaveButton());
+      }
+
+      function updateMentionHint() {
+        const hint = document.getElementById("mention-hint");
+        const reconnectBtn = document.getElementById("btn-mention-reconnect");
+        if (!hint) return;
+        if (app.destination !== "slack") {
+          hint.textContent = "Any editor of this file can change this note.";
+          hint.style.color = "";
+          if (reconnectBtn) reconnectBtn.style.display = "none";
+          return;
+        }
+        if (app.mentionDirError === "slack_reauth_required") {
+          hint.textContent =
+            "@mentions need Slack's updated permissions. Add Library Pulse to Slack again to enable them — the note itself still works.";
+          hint.style.color = "var(--lp-amber)";
+          if (reconnectBtn) reconnectBtn.style.display = "inline-flex";
+        } else if (app.mentionDirTruncated) {
+          hint.textContent =
+            "Large workspace — the people list may be incomplete. Type a name to search what's loaded.";
+          hint.style.color = "var(--lp-amber)";
+          if (reconnectBtn) reconnectBtn.style.display = "none";
+        } else {
+          hint.textContent =
+            "Highlighted @names will be notified — pick them from the list after typing @. " +
+            "Any editor of this file can change this note.";
+          hint.style.color = "";
+          if (reconnectBtn) reconnectBtn.style.display = "none";
+        }
+      }
+
+      // Split the note into plain and mention segments with the SAME rule the
+      // backend applies at delivery (backend/lib/slack-blocks.js
+      // composeCustomNote): longest label first, then every non-overlapping
+      // occurrence of "@label", earlier (longer) claims winning. What renders
+      // as a token here is exactly what will ping — keep the two in sync.
+      function mentionSegments(text, mentions) {
+        const list = (Array.isArray(mentions) ? mentions : [])
+          .filter((m) => m && typeof m.label === "string" && m.label)
+          .slice()
+          .sort((a, b) => b.label.length - a.label.length);
+        let segments = [{ start: 0, end: text.length, mention: null }];
+        for (const m of list) {
+          const needle = `@${m.label}`;
+          const next = [];
+          for (const seg of segments) {
+            if (seg.mention) {
+              next.push(seg);
+              continue;
+            }
+            let pos = seg.start;
+            let idx = text.indexOf(needle, pos);
+            while (idx !== -1 && idx + needle.length <= seg.end) {
+              if (idx > pos) next.push({ start: pos, end: idx, mention: null });
+              next.push({ start: idx, end: idx + needle.length, mention: m });
+              pos = idx + needle.length;
+              idx = text.indexOf(needle, pos);
+            }
+            if (pos < seg.end) next.push({ start: pos, end: seg.end, mention: null });
+          }
+          segments = next;
+        }
+        return segments;
+      }
+
+      // Repaint the token pills behind the textarea (built with the DOM API —
+      // the note is user text and must never reach innerHTML).
+      function renderComposerHighlights() {
+        const ta = document.getElementById("custom-message");
+        const backdrop = document.getElementById("custom-message-backdrop");
+        if (!ta || !backdrop) return;
+        const text = ta.value;
+        const frag = document.createDocumentFragment();
+        // An email note is plain text: nothing in it pings, so nothing is
+        // painted as a token.
+        const mentions = app.destination !== "slack" ? [] : app.customMentions;
+        for (const seg of mentionSegments(text, mentions)) {
+          const piece = text.slice(seg.start, seg.end);
+          if (seg.mention) {
+            const mark = document.createElement("mark");
+            mark.textContent = piece;
+            frag.appendChild(mark);
+          } else {
+            frag.appendChild(document.createTextNode(piece));
+          }
+        }
+        // The textarea always shows the empty line after a trailing newline;
+        // a div only does if something follows it.
+        frag.appendChild(document.createTextNode(String.fromCharCode(0x200b)));
+        backdrop.replaceChildren(frag);
+        syncComposerGeometry();
+      }
+
+      // Keep the backdrop's text column and scroll offset identical to the
+      // textarea's: a visible scrollbar narrows the textarea's column, so the
+      // backdrop's right padding grows by the scrollbar's width.
+      function syncComposerGeometry() {
+        const ta = document.getElementById("custom-message");
+        const backdrop = document.getElementById("custom-message-backdrop");
+        if (!ta || !backdrop) return;
+        const cs = getComputedStyle(ta);
+        const bordersX = parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+        const scrollbar = Math.max(0, ta.offsetWidth - ta.clientWidth - bordersX);
+        backdrop.style.paddingRight = `${parseFloat(cs.paddingRight) + scrollbar}px`;
+        backdrop.scrollTop = ta.scrollTop;
+        backdrop.scrollLeft = ta.scrollLeft;
+      }
+
+      // Tokens delete as one unit, like Slack: Backspace at the end of (or
+      // inside) a mention removes all of it; Delete does the same from its
+      // start. Modifier deletes (word/line) and IME composition stay native.
+      function deleteMentionAtCaret(e) {
+        if (e.key !== "Backspace" && e.key !== "Delete") return;
+        if (app.destination !== "slack") return; // plain note: no tokens to delete
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+        const ta = e.target;
+        if (ta.selectionStart !== ta.selectionEnd) return;
+        const caret = ta.selectionStart;
+        const back = e.key === "Backspace";
+        const hit = mentionSegments(ta.value, app.customMentions).find(
+          (s) =>
+            s.mention &&
+            (back ? caret > s.start && caret <= s.end : caret >= s.start && caret < s.end),
+        );
+        if (!hit) return;
+        e.preventDefault();
+        ta.setSelectionRange(hit.start, hit.end);
+        // execCommand keeps the deletion on the native undo stack (Cmd+Z
+        // brings the token back); setRangeText is the fallback.
+        if (!document.execCommand("delete")) {
+          ta.setRangeText("", hit.start, hit.end, "end");
+          renderComposerHighlights();
+        }
+      }
+
+      // Re-run the Slack OAuth so the bot token picks up newly requested
+      // scopes (users:read / usergroups:read), then reload the mention
+      // directory. This is the only affordance to re-auth Slack while it is
+      // already "connected" — the step-2 button is disabled in that state.
+      function reconnectSlackForMentions() {
+        notify("Reconnecting Slack — check your browser.");
+        connectSlack(() => {
+          updateSetupState();
+          app.mentionDir = null;
+          app.mentionDirForKey = null;
+          app.mentionDirError = null;
+          app.mentionDirTruncated = false;
+          updateMentionHint();
+          loadMentionDir();
+        });
+      }
+
+      // Channel-picker hint: normally static help text; flips to a warning when
+      // the backend reports the workspace list was truncated.
+      function updateChannelsHint() {
+        const el = document.getElementById("channels-hint");
+        if (!el) return;
+        if (app.channelsTruncated) {
+          el.textContent =
+            "Large workspace — the channel list may be incomplete. Type a name to search what's loaded.";
+          el.style.color = "var(--lp-amber)";
+        } else {
+          el.textContent =
+            "Pick up to 3 channels. Private channels appear only if the Library Pulse bot has been added to them.";
+          el.style.color = "";
+        }
+      }
+
+      // The "@query" being typed at the caret, or null. The @ must start a
+      // word (start of text or after whitespace); newlines end a query.
+      function activeMentionQuery() {
+        const ta = document.getElementById("custom-message");
+        if (!ta) return null;
+        const upToCaret = ta.value.slice(0, ta.selectionStart);
+        const at = upToCaret.lastIndexOf("@");
+        if (at === -1) return null;
+        if (at > 0 && !/\s/.test(upToCaret[at - 1])) return null;
+        const query = upToCaret.slice(at + 1);
+        if (query.length > 40 || query.includes("\n")) return null;
+        return { at, query };
+      }
+
+      function matchMentions(query) {
+        if (!app.mentionDir) return [];
+        const q = query.toLowerCase();
+        const groups = app.mentionDir.usergroups
+          .filter(
+            (g) => !q || g.handle.toLowerCase().includes(q) || g.name.toLowerCase().includes(q),
+          )
+          .map((g) => ({ id: g.id, type: "usergroup", label: g.handle, display: g.name }));
+        // Match the DISPLAY name or the REAL name — someone whose display name
+        // is "PJ" must still be findable by typing "Piyush Jain".
+        const users = app.mentionDir.users
+          .filter(
+            (u) =>
+              !q ||
+              u.name.toLowerCase().includes(q) ||
+              (u.real_name || "").toLowerCase().includes(q),
+          )
+          .map((u) => ({
+            id: u.id,
+            type: "user",
+            label: u.name,
+            display: u.real_name ? `${u.name} — ${u.real_name}` : u.name,
+          }));
+        return groups.concat(users).slice(0, 8);
+      }
+
+      function hideMentionDropdown() {
+        const dd = document.getElementById("mention-dropdown");
+        if (dd) dd.style.display = "none";
+      }
+
+      function renderMentionDropdown() {
+        const dd = document.getElementById("mention-dropdown");
+        if (!dd) return;
+        const pos = activeMentionQuery();
+        if (!pos || app.mentionDirError) return hideMentionDropdown();
+
+        dd.replaceChildren();
+        if (app.mentionDirLoading) {
+          dd.style.display = "block";
+          return dd.appendChild(emptyRow("Loading directory…"));
+        }
+
+        const matches = matchMentions(pos.query);
+        // A non-empty query with zero matches means the user is past a mention
+        // (or typing plain text) — get out of the way instead of showing noise.
+        if (matches.length === 0) return hideMentionDropdown();
+
+        dd.style.display = "block";
+        for (const m of matches) {
+          const opt = document.createElement("div");
+          opt.className = "channel-option";
+          const icon = document.createElement("span");
+          icon.className = "ch-icon";
+          if (m.type === "usergroup") icon.innerHTML = ICON_USERS;
+          else icon.textContent = "@";
+          const name = document.createElement("span");
+          name.className = "ch-name";
+          name.textContent = m.type === "usergroup" ? `${m.label} — ${m.display}` : m.display;
+          opt.append(icon, name);
+          opt.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            insertMention(m);
+          });
+          dd.appendChild(opt);
+        }
+      }
+
+      function insertMention(m) {
+        const ta = document.getElementById("custom-message");
+        const pos = activeMentionQuery();
+        if (!ta || !pos) return;
+        if (!app.customMentions.some((x) => x.id === m.id) && app.customMentions.length >= 20) {
+          notify("Maximum 20 mentions per note", true);
+          return;
+        }
+        const end = ta.selectionStart;
+        const inserted = `@${m.label} `;
+        const maxLen = ta.maxLength > 0 ? ta.maxLength : 500;
+        if (ta.value.length - (end - pos.at) + inserted.length > maxLen) {
+          notify(`Not enough room left in the ${maxLen}-character note for this mention`, true);
+          return;
+        }
+        // Record the mention before the text lands, so the input event the
+        // insertion fires already paints it as a token.
+        if (!app.customMentions.some((x) => x.id === m.id)) {
+          app.customMentions.push({ id: m.id, type: m.type, label: m.label });
+        }
+        ta.focus();
+        ta.setSelectionRange(pos.at, end);
+        // execCommand keeps the insertion on the native undo stack (Cmd+Z
+        // removes the whole mention); setRangeText is the fallback.
+        if (!document.execCommand("insertText", false, inserted)) {
+          ta.setRangeText(inserted, pos.at, end, "end");
+        }
+        hideMentionDropdown();
+        renderComposerHighlights();
+      }
+
+      // Keep only mentions whose "@label" still appears in the text — labels
+      // the user edited away are dropped so stale ids never reach the backend.
+      function pruneMentions(text) {
+        return app.customMentions
+          .filter((m) => text.includes(`@${m.label}`))
+          .map((m) => ({ id: m.id, type: m.type, label: m.label }));
+      }
+
+      function onMentionInput() {
+        if (app.destination !== "slack") return hideMentionDropdown();
+        if (activeMentionQuery()) {
+          loadMentionDir();
+          renderMentionDropdown();
+        } else {
+          hideMentionDropdown();
+        }
+      }
+
+      // Wire the destination picker, the address box, the channel search box
+      // and the mention composer.
+      document.addEventListener("DOMContentLoaded", () => {
+        for (const btn of document.querySelectorAll(".slack-add-button")) {
+          btn.replaceChildren(addToSlackImage());
+        }
+
+        const destList = document.getElementById("dest-list");
+        if (destList) {
+          destList.addEventListener("click", (e) => {
+            const btn = e.target.closest(".dest-option");
+            if (btn && !btn.disabled) selectDestination(btn.dataset.dest);
+          });
+          destList.addEventListener("keydown", onDestinationKeydown);
+        }
+
+        const emails = document.getElementById("email-input");
+        if (emails) {
+          emails.addEventListener("input", onEmailInput);
+          // Leaving the field (or moving the caret) judges what was typed.
+          emails.addEventListener("blur", renderEmailState);
+          emails.addEventListener("keyup", renderEmailState);
+          emails.addEventListener("click", renderEmailState);
+        }
+
+        const search = document.getElementById("channel-search");
+        if (search) {
+          search.addEventListener("focus", openDropdown);
+          search.addEventListener("input", renderDropdown);
+          search.addEventListener("blur", () => setTimeout(closeDropdown, 150));
+        }
+
+        const spaceSearch = document.getElementById("space-search");
+        if (spaceSearch) {
+          spaceSearch.addEventListener("focus", openSpaceDropdown);
+          spaceSearch.addEventListener("input", renderSpaceDropdown);
+          spaceSearch.addEventListener("blur", () => setTimeout(closeSpaceDropdown, 150));
+        }
+
+        const ta = document.getElementById("custom-message");
+        if (ta) {
+          ta.addEventListener("input", onMentionInput);
+          ta.addEventListener("input", renderComposerHighlights);
+          ta.addEventListener("scroll", syncComposerGeometry);
+          ta.addEventListener("click", onMentionInput);
+          ta.addEventListener("focus", () => {
+            loadMentionDir();
+            onMentionInput();
+          });
+          ta.addEventListener("blur", () => setTimeout(hideMentionDropdown, 150));
+          ta.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") hideMentionDropdown();
+            deleteMentionAtCaret(e);
+          });
+          // Manual resize, a scrollbar appearing, or the view becoming visible
+          // all change the text column — re-align the token backdrop.
+          if (typeof ResizeObserver === "function") {
+            new ResizeObserver(syncComposerGeometry).observe(ta);
+          }
+          renderComposerHighlights();
         }
       });
 
@@ -1107,130 +3512,757 @@
         const btn = document.getElementById("btn-save");
         if (!btn) return;
 
-        const hasFile =
-          app.fileOption === "current"
-            ? !!app.fileKey
-            : !!document.getElementById("input-file-id")?.value.trim();
-        const hasChannels = app.channels.length >= 1;
+        const hasFile = !!app.fileKey;
+        let targetsReady = false;
+        if (app.destination === "email") {
+          // 1–5 addresses, and nothing left in the box that isn't one.
+          const parsed = parseEmailInput(document.getElementById("email-input").value);
+          targetsReady =
+            parsed.valid.length >= 1 &&
+            parsed.valid.length <= EMAIL_MAX &&
+            parsed.invalid.length === 0;
+        } else if (app.destination === "slack") {
+          targetsReady = app.channels.length >= 1 && app.slackConnected;
+        } else if (app.destination === "gchat") {
+          targetsReady = app.spaces.length >= 1 && app.gchatConnected;
+        }
 
-        btn.disabled = !(hasFile && hasChannels && app.slackConnected && app.figmaConnected);
-      }
-
-      // ── Extract file key from URL or raw key ──
-      function parseFileKey(input) {
-        const trimmed = input.trim();
-        // Match figma.com/file/KEY/... or figma.com/design/KEY/...
-        const urlMatch = trimmed.match(/figma\.com\/(?:file|design)\/([a-zA-Z0-9]+)/);
-        if (urlMatch) return urlMatch[1];
-        // Assume it's a raw key
-        return trimmed;
+        btn.disabled = !(hasFile && targetsReady && app.figmaConnected);
       }
 
       // ── Save configuration ──
-      async function saveConfig() {
+      async function saveConfig(confirmedSwitch) {
         const btn = document.getElementById("btn-save");
+
+        // Editing an existing config → PUT (any edit-access user); first-time
+        // setup → POST (create).
+        const editing = !!app.configId;
+        const dest = app.destination;
+        const isEmail = dest === "email";
+        const isGchat = dest === "gchat";
+        const savedDest = app.currentConfig ? savedDestinationOf(app.currentConfig) : null;
+        const switching = editing && savedDest !== dest;
+
+        // Moving a file to another destination removes the old one's targets
+        // for everyone who edits the file — confirm on the button itself.
+        if (switching && confirmedSwitch !== true) {
+          armConfirm(
+            btn,
+            `Switch to ${DEST_NAMES[dest]}? ${DEST_TARGETS[savedDest] || "The current targets"} will be removed.`,
+            () => saveConfig(true),
+          );
+          return;
+        }
+
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> Saving…';
 
-        const fileKey =
-          app.fileOption === "current"
-            ? app.fileKey
-            : parseFileKey(document.getElementById("input-file-id").value);
-        const fileName =
-          app.fileOption === "current"
-            ? app.fileName
-            : document.getElementById("input-file-name").value.trim() || null;
+        // Optional team note: plain text + (Slack only) the picker-chosen
+        // mentions still present in it. The backend re-validates both.
+        const noteText = (document.getElementById("custom-message")?.value || "").trim();
+        const noteMentions = noteText && dest === "slack" ? pruneMentions(noteText) : [];
+
+        const body = { fileKey: app.fileKey, destination: dest };
+        if (!editing) {
+          body.figmaUserId = app.currentUser?.id;
+          body.fileName = app.fileName;
+        }
+        if (isEmail) {
+          body.emailRecipients = parseEmailInput(
+            document.getElementById("email-input").value,
+          ).valid;
+          body.timezone = currentTimezone();
+        } else if (isGchat) {
+          // The Google account is named at creation and when a file moves to
+          // Google Chat; another editor's ordinary edit keeps the setter's.
+          if (!editing || switching) body.googleInstallationId = app.gchatInstallationId;
+          body.gchatSpaces = app.spaces.map((sp) => ({
+            name: sp.name,
+            display_name: sp.display_name || "",
+          }));
+          body.timezone = currentTimezone();
+        } else {
+          // The workspace is named at creation and when a file moves to Slack;
+          // an ordinary edit never changes it.
+          if (!editing || switching) body.slackTeamId = app.slackTeamId;
+          body.channels = app.channels;
+        }
+        body.customMessage = noteText || null;
+        body.customMentions = noteMentions;
 
         try {
           const res = await api(`/api/config`, {
-            method: "POST",
-            body: JSON.stringify({
-              figmaUserId: app.currentUser?.id,
-              fileKey,
-              fileName,
-              slackTeamId: app.slackTeamId,
-              channels: app.channels,
-            }),
+            method: editing ? "PUT" : "POST",
+            body: JSON.stringify(body),
           });
 
           if (!res.ok) {
-            const err = await res.json();
-            throw new Error(err.error || "Save failed");
+            const err = await readJson(res);
+            // A create that raced another setter returns 409 + the existing config.
+            if (res.status === 409 && err.config) {
+              notify("This file is already set up — showing the shared config.");
+              showSharedConfig(err.config, err.isOwner === true);
+              return;
+            }
+            throw new Error(friendlyError(err.error) || "Save failed");
           }
 
-          const config = await res.json();
-          app.configId = config.id;
+          const config = await readJson(res);
           setStorage("config_id", config.id);
-
-          notify("Configuration saved! Notifications are active.");
-          showDashboard(config);
+          const said = isGchat
+            ? savedChatMessage(editing, config.spaceMemberships)
+            : savedMessage(editing, isEmail, config.emailConfirmations);
+          notify(said.text, said.isError);
+          showSharedConfig(config, config.isOwner === true);
         } catch (e) {
           btn.disabled = false;
-          btn.textContent = "Save & Activate";
+          setSaveLabel();
           notify(e.message, true);
         }
       }
 
-      // ── Dashboard ──
-      function showDashboard(config) {
-        document.getElementById("dash-file-name").textContent =
-          config.figma_file_name || config.figma_file_key;
-        document.getElementById("dash-file-key").textContent = config.figma_file_key;
-        document.getElementById("dash-slack-workspace").textContent =
-          config.slack_installations?.slack_team_name || app.slackTeamName || config.slack_team_id;
-        document.getElementById("dash-channels").textContent = (config.channels || [])
-          .map((c) => c.id || c)
-          .join(", ");
-        document.getElementById("dash-webhook-status").textContent =
-          config.webhookStatus === "registered"
-            ? "Registered (new)"
-            : config.webhookStatus === "existing"
-              ? "Active"
-              : config.webhookStatus || "Active";
+      // What to tell the user after a save. For email that includes what
+      // happened to the confirmation emails for newly added addresses
+      // (`sent` went out, `failed` couldn't be sent, `skipped` hit the daily
+      // per-address limit).
+      function savedMessage(editing, isEmail, confirmations) {
+        if (!isEmail) {
+          return {
+            text: editing ? "Channels updated." : "Configuration saved! Notifications are active.",
+            isError: false,
+          };
+        }
+        const c = confirmations || { sent: 0, failed: 0, skipped: 0 };
+        const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+        const missed = c.failed + c.skipped;
+        if (c.sent === 0 && missed === 0) {
+          return { text: editing ? "Recipients updated." : "Saved.", isError: false };
+        }
+        if (c.sent === 0) {
+          return {
+            text:
+              c.failed > 0
+                ? "Saved, but the confirmation email couldn't be sent. Remove the address and add it again to retry."
+                : "Saved. That address has reached today's limit for confirmation emails. Try again tomorrow.",
+            isError: true,
+          };
+        }
+        let text = `Saved. Confirmation sent to ${plural(c.sent, "address", "addresses")}.`;
+        if (missed > 0) text += ` ${plural(missed, "address", "addresses")} couldn't be emailed.`;
+        return { text, isError: false };
+      }
 
+      // What to tell the user after a Google Chat save: whether Library Pulse
+      // could be added to the newly chosen spaces with their Google account.
+      function savedChatMessage(editing, memberships) {
+        const m = memberships || { added: 0, failed: 0, errors: [] };
+        const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+        if (m.added === 0 && m.failed === 0) {
+          return { text: editing ? "Spaces updated." : "Saved.", isError: false };
+        }
+        if (m.failed === 0) {
+          return {
+            text: `Saved. Library Pulse was added to ${plural(m.added, "space", "spaces")}.`,
+            isError: false,
+          };
+        }
+        const revoked = (m.errors || []).includes("google_revoked");
+        return {
+          text: revoked
+            ? "Saved, but your Google sign-in has expired. Sign in with Google, then save again."
+            : `Saved, but Library Pulse couldn't be added to ${plural(m.failed, "space", "spaces")}. In Google Chat, open the space, choose Apps & integrations, and add Library Pulse.`,
+          isError: true,
+        };
+      }
+
+      // The destination a saved config uses (rows from before migration 006
+      // have no column and are Slack).
+      function savedDestinationOf(config) {
+        return config?.destination in DEST_NAMES ? config.destination : "slack";
+      }
+
+      // ── Shared config view (org-shared, per file) ──
+      function showSharedConfig(config, isOwner) {
+        app.currentConfig = config;
+        app.configId = config.id;
+        app.isOwner = isOwner;
+        app.channels = (config.channels || []).map(toChannelSelection);
+        app.spaces = (config.gchat_spaces || []).map(toSpaceSelection);
+        if (config.slack_team_id) app.slackTeamId = config.slack_team_id;
+        app.destination = savedDestinationOf(config);
+        const isEmail = app.destination === "email";
+        const isGchat = app.destination === "gchat";
+
+        // Values ellipsize in CSS; the title attribute keeps the full text
+        // reachable on hover.
+        const setValue = (id, text) => {
+          const el = document.getElementById(id);
+          el.textContent = text;
+          el.title = text;
+        };
+        setValue("dash-file-name", config.figma_file_name || config.figma_file_key);
+        setValue("dash-file-key", config.figma_file_key);
+        const googleAccount = config.google_installations?.google_email || app.gchatEmail;
+        setValue(
+          "dash-slack-workspace",
+          isEmail
+            ? "Email"
+            : isGchat
+              ? googleAccount
+                ? `Google Chat · ${googleAccount}`
+                : "Google Chat"
+              : config.slack_installations?.slack_team_name ||
+                app.slackTeamName ||
+                config.slack_team_id ||
+                "—",
+        );
+        document.getElementById("dash-channels-label").textContent = isGchat
+          ? "Spaces"
+          : "Channels";
+        setValue(
+          "dash-channels",
+          isGchat
+            ? app.spaces.map((sp) => sp.display_name || sp.name).join(", ") || "—"
+            : (config.channels || []).map((c) => c.name || c.id || c).join(", ") || "—",
+        );
+
+        // Slack shows its channels and Google Chat its spaces; email shows each
+        // address with its confirmation state. Email and Chat also show the
+        // zone publish times are rendered in.
+        document.getElementById("dash-channels-row").style.display = isEmail ? "none" : "flex";
+        document.getElementById("dash-recipients-row").style.display = isEmail ? "block" : "none";
+        const zone = isEmail ? config.email_timezone : isGchat ? config.gchat_timezone : null;
+        document.getElementById("dash-timezone-row").style.display = zone ? "flex" : "none";
+        if (isEmail) renderRecipients(config.email_recipients);
+        setValue("dash-timezone", zone || "");
+        document.getElementById("btn-edit-config").textContent = isEmail
+          ? "Edit recipients"
+          : isGchat
+            ? "Edit spaces"
+            : "Edit channels";
+
+        // Team note (org-shared, optional).
+        app.customMentions = Array.isArray(config.custom_mentions)
+          ? config.custom_mentions.map((m) => ({ id: m.id, type: m.type, label: m.label }))
+          : [];
+        const noteRow = document.getElementById("dash-note-row");
+        const noteEl = document.getElementById("dash-note");
+        if (typeof config.custom_message === "string" && config.custom_message) {
+          noteEl.textContent = config.custom_message;
+          noteRow.style.display = "block";
+        } else {
+          noteEl.textContent = "—";
+          noteRow.style.display = "none";
+        }
+
+        document.getElementById("dash-shared-note").textContent = isOwner
+          ? "You set this up. It's shared with everyone who can edit this file."
+          : "Set up by another editor — shared with everyone who can edit this file.";
+
+        // Only the original setter can remove the Figma connection (webhook).
+        document.getElementById("btn-remove-figma").style.display = isOwner ? "flex" : "none";
+
+        const active = config.is_active !== false;
+        document.getElementById("btn-toggle-active").textContent = active ? "Disable" : "Enable";
+
+        applyStatus(config);
+        showView("dashboard");
+      }
+
+      // Addresses on an email config, as stored: [{ email, status }] where
+      // status is "pending" | "confirmed" | "unsubscribed".
+      function recipientsOf(config) {
+        return Array.isArray(config?.email_recipients)
+          ? config.email_recipients.filter((r) => r && typeof r.email === "string")
+          : [];
+      }
+
+      // Dashboard list: one address per line with its confirmation state. An
+      // address that hasn't confirmed shows whether its confirmation email
+      // went out at all ("Email not sent" when the last attempt failed) and a
+      // Resend action. Built with the DOM API — addresses are user data,
+      // never innerHTML.
+      function renderRecipients(list) {
+        const ul = document.getElementById("dash-recipients");
+        ul.replaceChildren();
+        const states = {
+          confirmed: ["Confirmed", "badge badge-success"],
+          unsubscribed: ["Unsubscribed", "badge badge-neutral"],
+          pending: ["Pending", "badge badge-warning"],
+        };
+        for (const r of recipientsOf({ email_recipients: list })) {
+          const li = document.createElement("li");
+          const addr = document.createElement("span");
+          addr.className = "addr";
+          addr.textContent = r.email;
+          addr.title = r.email;
+          let [label, cls] = states[r.status] || states.pending;
+          const badge = document.createElement("span");
+          if (r.status === "pending" && r.confirmation_error) {
+            label = "Email not sent";
+            cls = "badge badge-danger";
+            badge.title = describeSendFailure(r.confirmation_error);
+          }
+          badge.className = cls;
+          badge.textContent = label;
+          const state = document.createElement("span");
+          state.className = "addr-state";
+          state.appendChild(badge);
+          if (r.status === "pending") {
+            const resend = document.createElement("button");
+            resend.type = "button";
+            resend.className = "btn-link";
+            resend.textContent = "Resend";
+            resend.title = `Send the confirmation email to ${r.email} again`;
+            resend.addEventListener("click", () => resendConfirmation(r.email, resend));
+            state.appendChild(resend);
+          }
+          li.append(addr, state);
+          ul.appendChild(li);
+        }
+      }
+
+      // Resend: ask the backend to send one address its confirmation again
+      // (the same three-a-day limit as a save), then show the refreshed list.
+      async function resendConfirmation(email, btn) {
+        const label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Sending…";
+        try {
+          const res = await api("/api/config", {
+            method: "PUT",
+            body: JSON.stringify({ fileKey: app.fileKey, resendConfirmation: email }),
+          });
+          const data = await readJson(res);
+          if (!res.ok) throw new Error(friendlyError(data.error) || "Couldn't resend");
+          const c = data.emailConfirmations || { sent: 0, failed: 0, skipped: 0 };
+          notify(
+            c.sent > 0
+              ? `Confirmation sent to ${email}.`
+              : c.skipped > 0
+                ? "That address has reached today's limit for confirmation emails. Try again tomorrow."
+                : `The confirmation email to ${email} couldn't be sent.`,
+            c.sent === 0,
+          );
+          showSharedConfig(data, data.isOwner === true);
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = label;
+          notify(e.message, true);
+        }
+      }
+
+      // Retry, on the "isn't in a space" notice: a plain re-save of the same
+      // spaces. The backend adds the app to every chosen space it isn't in
+      // and reports the result (api/config.js).
+      async function retryChatMemberships() {
+        const btn = document.getElementById("dash-reconnect-btn");
+        btn.disabled = true;
+        try {
+          const res = await api("/api/config", {
+            method: "PUT",
+            body: JSON.stringify({ fileKey: app.fileKey, gchatSpaces: app.spaces }),
+          });
+          const data = await readJson(res);
+          if (!res.ok) throw new Error(friendlyError(data.error) || "Couldn't retry");
+          const said = savedChatMessage(true, data.spaceMemberships);
+          notify(said.text, said.isError);
+          showSharedConfig(data, data.isOwner === true);
+        } catch (e) {
+          notify(e.message, true);
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      // Send errors that come from the server's email setup, not from the
+      // address: the mail service's error names (lib/email-send.js) and ours.
+      const SERVER_SIDE_SEND_ERRORS = new Set([
+        "UnrecognizedClientException",
+        "InvalidSignatureException",
+        "SignatureDoesNotMatch",
+        "AccessDeniedException",
+        "ExpiredTokenException",
+        "not_configured",
+        "MessageRejected",
+        "MailFromDomainNotVerifiedException",
+        "timeout",
+      ]);
+
+      // Why an email couldn't be sent, in plain words.
+      function describeSendFailure(code) {
+        switch (code) {
+          case "UnrecognizedClientException":
+          case "InvalidSignatureException":
+          case "SignatureDoesNotMatch":
+          case "AccessDeniedException":
+          case "ExpiredTokenException":
+          case "not_configured":
+            return "The email service rejected the server's sending credentials, so nothing was sent. This needs a fix in the server settings, not in the address.";
+          case "MessageRejected":
+          case "MailFromDomainNotVerifiedException":
+            return "The email service refused the sender address. This needs a fix in the server's email setup.";
+          case "timeout":
+            return "The email service didn't answer in time.";
+          default:
+            return code ? `The email service reported: ${code}.` : "The email couldn't be sent.";
+        }
+      }
+
+      // Map is_active + delivery_status to the header badge and reconnect banner.
+      function applyStatus(config) {
         const badge = document.getElementById("dash-status-badge");
-        if (config.is_active === false) {
+        const banner = document.getElementById("dash-reconnect-banner");
+        const title = document.getElementById("dash-reconnect-title");
+        const desc = document.getElementById("dash-reconnect-desc");
+        const btn = document.getElementById("dash-reconnect-btn");
+        const googleBtn = document.getElementById("dash-google-signin");
+        const slackAddBtn = document.getElementById("dash-slack-add");
+        const status = config.delivery_status || "ok";
+        const lastError =
+          typeof config.last_delivery_error === "string" ? config.last_delivery_error : "";
+        const isEmail = config.destination === "email";
+        const isGchat = config.destination === "gchat";
+        const nobodyConfirmed =
+          isEmail && !recipientsOf(config).some((r) => r.status === "confirmed");
+        // Pending addresses whose last confirmation email never went out.
+        const pending = isEmail ? recipientsOf(config).filter((r) => r.status === "pending") : [];
+        const unsent = pending.filter((r) => r.confirmation_error);
+        // Chosen spaces the app isn't in (the backend says per space).
+        const notJoined = isGchat
+          ? (Array.isArray(config.gchat_memberships) ? config.gchat_memberships : []).filter(
+              (m) => m && m.app_member !== true,
+            )
+          : [];
+        const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+        banner.style.display = "none";
+        banner.classList.remove("banner-warning");
+        btn.style.display = "none";
+        btn.onclick = null;
+        googleBtn.style.display = "none";
+        slackAddBtn.style.display = "none";
+
+        if (status === "send_failing" && (isEmail || isGchat)) {
+          badge.textContent = "Deliveries failing";
+          badge.className = "badge badge-warning";
+          banner.style.display = "block";
+          banner.classList.add("banner-warning");
+          title.textContent = "Deliveries failing";
+          // Say what kind of failure it was: a server-side setting (nothing
+          // the editors can fix here) or something about the targets.
+          desc.textContent = isEmail
+            ? SERVER_SIDE_SEND_ERRORS.has(lastError)
+              ? `Recent emails couldn't be sent. ${describeSendFailure(lastError)} We'll try again on the next publish.`
+              : "Recent emails couldn't be sent. Check the addresses for typos. We'll try again on the next publish."
+            : lastError.startsWith("app_auth")
+              ? "Library Pulse couldn't sign in to Google Chat, so nothing was posted. A server setting is wrong (the app's federation settings); posts resume once it's fixed."
+              : "Recent posts to Google Chat failed. Check that Library Pulse is still a member of the chosen spaces (Apps & integrations in the space). We'll try again on the next publish.";
+        } else if (status !== "ok") {
+          // One story per state: badge and banner share the same label and
+          // hue family (danger for revoked access, warning for failing sends).
+          const copy =
+            status === "slack_revoked"
+              ? {
+                  label: "Slack disconnected",
+                  desc: "Add Library Pulse to Slack again to resume notifications.",
+                  tone: "danger",
+                }
+              : status === "figma_revoked"
+                ? {
+                    label: "Figma access revoked",
+                    desc: app.isOwner
+                      ? "Reconnect Figma to resume notifications."
+                      : "Waiting on the original setter to reconnect Figma.",
+                    tone: "danger",
+                  }
+                : status === "google_revoked"
+                  ? {
+                      label: "Google Chat disconnected",
+                      desc: "The Google sign-in behind this file expired or was revoked. Sign in with Google again to resume updates.",
+                      tone: "danger",
+                    }
+                  : {
+                      label: "Deliveries failing",
+                      desc: "Slack is connected, but recent sends failed. Check that the chosen channels still exist and the bot can post there.",
+                      tone: "warning",
+                    };
+          badge.textContent = copy.label;
+          badge.className = copy.tone === "danger" ? "badge badge-danger" : "badge badge-warning";
+          banner.style.display = "block";
+          banner.classList.toggle("banner-warning", copy.tone === "warning");
+          title.textContent = copy.label;
+          desc.textContent = copy.desc;
+
+          // Provide the relevant reconnect action (§6c).
+          if (status === "slack_revoked") {
+            // Re-running Slack's install: Slack's own button (wired in the markup).
+            slackAddBtn.style.display = "inline-flex";
+          } else if (status === "figma_revoked" && app.isOwner) {
+            btn.textContent = "Reconnect Figma";
+            btn.onclick = reconnectFigma;
+            btn.style.display = "inline-flex";
+          } else if (status === "google_revoked") {
+            // A Google sign-in, so Google's own button (wired in the markup).
+            googleBtn.style.display = "inline-block";
+          }
+          // send_failing → informational banner only.
+        } else if (config.is_active === false) {
           badge.textContent = "Paused";
           badge.className = "badge badge-warning";
+        } else if (notJoined.length > 0) {
+          // The app isn't in every chosen space: nothing can be posted there
+          // until it is. Stays until a retry (or Google Chat itself) says it's in.
+          const names = notJoined.map((m) => m.display_name || m.name).join(", ");
+          badge.textContent = "Not in every space";
+          badge.className = "badge badge-warning";
+          banner.style.display = "block";
+          banner.classList.add("banner-warning");
+          title.textContent = `Library Pulse isn't in ${plural(notJoined.length, "space", "spaces")}`;
+          desc.textContent = `It couldn't be added to ${names}. If the app's Visibility in Google Cloud blocked it, fix that first, or add Library Pulse from the space's Apps & integrations. Then press Retry to add it with the connected Google account.`;
+          btn.textContent = "Retry";
+          btn.onclick = retryChatMemberships;
+          btn.style.display = "inline-flex";
+        } else if (nobodyConfirmed && pending.length > 0 && unsent.length === pending.length) {
+          // Not "awaiting" anything: no confirmation email ever reached anyone.
+          badge.textContent = "Emails not sent";
+          badge.className = "badge badge-danger";
+          banner.style.display = "block";
+          title.textContent = "The confirmation emails couldn't be sent";
+          desc.textContent = `${describeSendFailure(unsent[0].confirmation_error)} Once it's fixed, use Resend next to an address.`;
+        } else if (nobodyConfirmed) {
+          // Email is set up, but updates only start once an address confirms.
+          badge.textContent = "Awaiting confirmation";
+          badge.className = "badge badge-warning";
+          banner.style.display = "block";
+          banner.classList.add("banner-warning");
+          title.textContent = "No one has confirmed yet";
+          desc.textContent =
+            unsent.length > 0
+              ? `${plural(unsent.length, "address", "addresses")} never got the email (see the list). The others were sent one; updates start as soon as someone confirms. If it hasn't arrived, check the spam folder or use Resend.`
+              : "Each address was sent a confirmation email. Updates start as soon as one of them confirms. If it hasn't arrived, check the spam folder or use Resend next to the address.";
         } else {
           badge.textContent = "Active";
           badge.className = "badge badge-success";
         }
+      }
 
-        showView("dashboard");
+      // ── Reconnect actions (from the shared-view banner) ──
+      async function refreshConfig() {
+        if (!app.fileKey || !app.sessionToken) return;
+        try {
+          const res = await api(`/api/config?fileKey=${encodeURIComponent(app.fileKey)}`);
+          if (res.ok) {
+            const data = await readJson(res);
+            if (data.config) showSharedConfig(data.config, data.isOwner === true);
+          }
+        } catch (e) {
+          /* keep the current view on a network hiccup */
+        }
+      }
+
+      function reconnectSlack() {
+        notify("Reconnecting Slack — check your browser.");
+        // Re-run the Slack OAuth; refresh the shared view once it completes (the
+        // callback clears the slack_revoked flag).
+        connectSlack(refreshConfig);
+      }
+
+      // Re-run the Google sign-in; the callback clears google_revoked on the
+      // account's configs. Someone other than the person who signed in gets a
+      // fresh installation of their own, so the file is re-saved with it.
+      function reconnectGoogle() {
+        notify("Reconnecting Google Chat — check your browser.");
+        connectGoogle(async () => {
+          const cfg = app.currentConfig;
+          if (cfg && cfg.google_installation_id !== app.gchatInstallationId) {
+            try {
+              const res = await api(`/api/config`, {
+                method: "PUT",
+                body: JSON.stringify({
+                  fileKey: app.fileKey,
+                  googleInstallationId: app.gchatInstallationId,
+                  gchatSpaces: app.spaces,
+                  timezone: currentTimezone(),
+                }),
+              });
+              if (!res.ok) {
+                const err = await readJson(res);
+                throw new Error(friendlyError(err.error) || "Update failed");
+              }
+            } catch (e) {
+              notify(e.message, true);
+            }
+          }
+          refreshConfig();
+        });
+      }
+
+      function reconnectFigma() {
+        notify("Reconnecting Figma — check your browser.");
+        app.figmaConnected = false; // force startFigmaAuto to re-run the OAuth
+        startFigmaAuto(refreshConfig);
+      }
+
+      // Map backend error codes to friendly, user-facing text.
+      function friendlyError(code) {
+        switch (code) {
+          case "figma_reauth_required":
+            return "Your Figma access needs reconnecting. Close and reopen the plugin to reconnect.";
+          case "figma_file_access_denied":
+            return "You don't have access to this file.";
+          case "figma_not_connected":
+            return "Connect Figma first.";
+          case "slack_reauth_required":
+            return "Add Library Pulse to Slack again to enable this (new permissions were added).";
+          case "google_reauth_required":
+            return "Your Google sign-in has expired. Sign in with Google again.";
+          case "google_not_connected":
+            return "Sign in with Google first.";
+          case "google_installation_forbidden":
+            return "That Google account was connected by someone else. Sign in with your own.";
+          case "config_exists":
+            return "This file is already set up.";
+          case "recipient_not_found":
+            return "That address is no longer on the list.";
+          case "already_confirmed":
+            return "That address is already confirmed.";
+          case "email_unsubscribed":
+            return "That address unsubscribed. To send a new confirmation, remove it and add it again.";
+          case "not_email_config":
+            return "This file doesn't send email updates.";
+          default:
+            return code || "";
+        }
+      }
+
+      // Inline two-click confirm — window.confirm() is unreliable in Figma's
+      // plugin iframe. First click arms the button for a few seconds; a second
+      // click within the window runs `action`.
+      function armConfirm(btn, armedLabel, action) {
+        if (btn.dataset.armed === "1") {
+          clearTimeout(Number(btn.dataset.armTimer));
+          delete btn.dataset.armed;
+          btn.classList.remove("btn-armed");
+          btn.textContent = btn.dataset.restLabel || btn.textContent;
+          action();
+          return;
+        }
+        btn.dataset.restLabel = btn.textContent;
+        btn.dataset.armed = "1";
+        // Escalate visually: the second click lands on an unmistakable
+        // danger fill, not a button identical to its resting state.
+        btn.classList.add("btn-armed");
+        btn.textContent = armedLabel;
+        btn.dataset.armTimer = String(
+          setTimeout(() => {
+            delete btn.dataset.armed;
+            btn.classList.remove("btn-armed");
+            btn.textContent = btn.dataset.restLabel || btn.textContent;
+          }, 3500),
+        );
       }
 
       function editConfig() {
-        // Go back to setup with existing values pre-filled. Slack + Figma stay
-        // connected, so no re-auth is needed.
-        app.channels = [];
+        // Reopen setup pre-filled with the shared config's destination, its
+        // channels or addresses, and the note. app.configId stays set, so Save
+        // does a PUT (edit) rather than a create.
+        app.destination = savedDestinationOf(app.currentConfig);
+        document.getElementById("email-input").value = recipientsOf(app.currentConfig)
+          .map((r) => r.email)
+          .join("\n");
+        app.channels = (app.currentConfig?.channels || []).map(toChannelSelection);
+        app.spaces = (app.currentConfig?.gchat_spaces || []).map(toSpaceSelection);
+        app.customMentions = Array.isArray(app.currentConfig?.custom_mentions)
+          ? app.currentConfig.custom_mentions.map((m) => ({
+              id: m.id,
+              type: m.type,
+              label: m.label,
+            }))
+          : [];
+        const ta = document.getElementById("custom-message");
+        if (ta) ta.value = app.currentConfig?.custom_message || "";
+        updateMentionHint();
         showView("setup");
         if (app.figmaConnected) markFigmaConnected();
         updateSetupState();
         renderChannels();
+        renderComposerHighlights();
+        // Configs saved before the privacy flag was persisted get their chip
+        // locks backfilled from the live channel list (already loaded, or
+        // fetched now — loadChannels backfills when it lands).
+        if (app.destination === "slack") {
+          backfillChannelPrivacy();
+          loadChannels();
+        }
+        if (app.destination === "gchat") {
+          renderSpaces();
+          loadSpaces();
+        }
       }
 
-      async function deleteConfig() {
-        if (!app.configId) return;
+      // Disable / enable notifications (any edit-access user) — reversible; keeps
+      // the Figma webhook registered.
+      function toggleActive() {
+        const btn = document.getElementById("btn-toggle-active");
+        const active = app.currentConfig?.is_active !== false;
+        if (active) armConfirm(btn, "Turn off for everyone?", () => setActive(false));
+        else setActive(true);
+      }
 
+      async function setActive(next) {
+        const btn = document.getElementById("btn-toggle-active");
+        btn.disabled = true;
         try {
-          await api(`/api/config?id=${encodeURIComponent(app.configId)}`, { method: "DELETE" });
-          setStorage("config_id", null);
-          app.configId = null;
-          app.channels = [];
-          notify("Configuration removed.");
-
-          // Removing a notification config does NOT disconnect the user's accounts —
-          // keep Slack + Figma connected and just return to the configure step. This
-          // also avoids surprising the user with an automatic OAuth tab on removal.
-          showView("setup");
-          if (app.figmaConnected) markFigmaConnected();
-          else startFigmaAuto();
-          updateSetupState();
-          renderChannels();
+          const res = await api(`/api/config`, {
+            method: "PUT",
+            body: JSON.stringify({ fileKey: app.fileKey, isActive: next }),
+          });
+          if (!res.ok) {
+            const err = await readJson(res);
+            throw new Error(friendlyError(err.error) || "Update failed");
+          }
+          const config = await readJson(res);
+          notify(next ? "Notifications enabled." : "Notifications disabled for everyone.");
+          showSharedConfig(config, config.isOwner === true);
         } catch (e) {
-          notify("Failed to delete configuration", true);
+          notify(e.message, true);
+        } finally {
+          btn.disabled = false;
         }
+      }
+
+      // Remove the Figma connection (original setter only) — tears down the file
+      // webhook so the file stops firing entirely.
+      function removeFigmaConnection(btn) {
+        armConfirm(btn, "Click again to remove", async () => {
+          try {
+            const res = await api(`/api/config?fileKey=${encodeURIComponent(app.fileKey)}`, {
+              method: "DELETE",
+            });
+            if (!res.ok) {
+              const err = await readJson(res);
+              throw new Error(friendlyError(err.error) || "Remove failed");
+            }
+            setStorage("config_id", null);
+            app.configId = null;
+            app.currentConfig = null;
+            app.channels = [];
+            app.customMentions = [];
+            app.isOwner = false;
+            document.getElementById("email-input").value = "";
+            const ta = document.getElementById("custom-message");
+            if (ta) ta.value = "";
+            renderComposerHighlights();
+            notify("Figma connection removed. Notifications are off for this file.");
+            showView("setup");
+            if (app.figmaConnected) markFigmaConnected();
+            else startFigmaAuto();
+            updateSetupState();
+            renderChannels();
+          } catch (e) {
+            notify(e.message, true);
+          }
+        });
       }
 
       // Handshake: tell the sandbox the UI is loaded and listening, so it re-sends
