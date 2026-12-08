@@ -141,10 +141,11 @@ async function recordAttempts(configId, attempts) {
  * Send one publish notification to every confirmed recipient that hasn't
  * already received this event.
  *
- * @param {{ config: EmailConfig, payload: Record<string, any>, fileKey: string, eventKey: string }} args
+ * @param {{ config: EmailConfig, payload: Record<string, any>, fileKey: string, eventKey: string, assets?: import("./asset-details.js").AssetIndex | null }} args
+ *   `assets`: item links (figma-assets.js); email shows links only.
  * @returns {Promise<{ sent: number, failed: number, skipped: number, total: number, errorCodes: string[] }>}
  */
-export async function sendPublishEmails({ config, payload, fileKey, eventKey }) {
+export async function sendPublishEmails({ config, payload, fileKey, eventKey, assets = null }) {
   const recipients = confirmedRecipients(normalizeRecipientList(config.email_recipients));
   const total = recipients.length;
   if (total === 0) {
@@ -191,6 +192,7 @@ export async function sendPublishEmails({ config, payload, fileKey, eventKey }) 
           timezone: config.email_timezone ?? null,
           recipient: email,
           unsubscribeUrl,
+          assets,
         });
         return sendLogged({ to: email, ...mail, unsubscribeUrl }, config, PUBLISH_EVENT, eventKey);
       }),

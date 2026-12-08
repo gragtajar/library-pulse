@@ -9,9 +9,14 @@
  */
 
 import { escapeSlack } from "./escape.js";
+import { detailsFor, REMOVED_NOTE } from "./asset-details.js";
 
 const MAX_ITEMS_DISPLAY = 20;
 const MAX_DESCRIPTION_CHARS = 1500;
+/** Items shown with a thumbnail, per message (each takes one of Slack's 50 blocks). */
+const MAX_THUMBNAILS = 10;
+/** Slack's section text limit is 3000 characters. */
+const MAX_SECTION_CHARS = 2900;
 
 /**
  * Compose the team's custom note into mrkdwn: the free text is escapeSlack'd
@@ -46,8 +51,9 @@ export function composeCustomNote(text, mentions) {
  * @param {Record<string, any>} payload
  * @param {string} fileKey
  * @param {{ text?: string | null, mentions?: Array<{ id: string, type: "user" | "usergroup", label: string }> } | null} [custom]
+ * @param {import("./asset-details.js").AssetIndex | null} [assets]  thumbnails and links (figma-assets.js)
  */
-export function buildSlackBlocks(payload, fileKey, custom = null) {
+export function buildSlackBlocks(payload, fileKey, custom = null, assets = null) {
   // Figma's LIBRARY_PUBLISH payload only carries triggered_by.{id, handle} —
   // no email (verified against Figma's webhook docs). Prefer email in case
   // Figma ever adds it; otherwise the handle (display name) is what identifies
@@ -59,21 +65,25 @@ export function buildSlackBlocks(payload, fileKey, custom = null) {
   const timestamp = formatWhen(payload.timestamp);
   const figmaLink = `https://www.figma.com/file/${encodeURIComponent(payload.file_key || fileKey)}`;
 
+  /** @type {Array<{ label: string, kind: import("./asset-details.js").ItemKind, created: any[], modified: any[], deleted: any[] }>} */
   const categories = [
     {
       label: "Components",
+      kind: "component",
       created: payload.created_components || [],
       modified: payload.modified_components || [],
       deleted: payload.deleted_components || [],
     },
     {
       label: "Styles",
+      kind: "style",
       created: payload.created_styles || [],
       modified: payload.modified_styles || [],
       deleted: payload.deleted_styles || [],
     },
     {
       label: "Variables / Tokens",
+      kind: "variable",
       created: payload.created_variables || [],
       modified: payload.modified_variables || [],
       deleted: payload.deleted_variables || [],
@@ -138,24 +148,67 @@ export function buildSlackBlocks(payload, fileKey, custom = null) {
   blocks.push({ type: "divider" });
 
   let hasAny = false;
+  let thumbnailsLeft = MAX_THUMBNAILS;
   for (const cat of categories) {
-    /** @type {string[]} */
-    const parts = [];
-    if (cat.created.length > 0)
-      parts.push(`➕ *Added (${cat.created.length}):*\n${fmtItems(cat.created)}`);
-    if (cat.modified.length > 0)
-      parts.push(`✏️ *Modified (${cat.modified.length}):*\n${fmtItems(cat.modified)}`);
-    if (cat.deleted.length > 0)
-      parts.push(`🗑️ *Removed (${cat.deleted.length}):*\n${fmtItems(cat.deleted)}`);
+    /** @type {Array<[string, string, any[], boolean]>} */
+    const lists = [
+      ["➕", "Added", cat.created, false],
+      ["✏️", "Modified", cat.modified, false],
+      ["🗑️", "Removed", cat.deleted, true],
+    ];
+    const present = lists.filter(([, , items]) => items.length > 0);
+    if (present.length === 0) continue;
+    hasAny = true;
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${cat.label}*` } });
 
-    if (parts.length > 0) {
-      hasAny = true;
-      blocks.push({ type: "section", text: { type: "mrkdwn", text: `*${cat.label}*` } });
-      for (const part of parts) {
-        blocks.push({ type: "section", text: { type: "mrkdwn", text: part } });
+    for (const [emoji, label, items, removed] of present) {
+      // Removed items are gone from the library: no thumbnail, no link.
+      const entries = toEntries(items, cat.kind, removed ? null : assets);
+      const shown = entries.slice(0, MAX_ITEMS_DISPLAY);
+      const heading = `${emoji} *${label} (${entries.length}):*`;
+
+      /** @type {Entry[]} */
+      const withThumbnail = [];
+      /** @type {Entry[]} */
+      const plain = [];
+      for (const e of shown) {
+        if (e.thumbnail && thumbnailsLeft > 0) {
+          withThumbnail.push(e);
+          thumbnailsLeft--;
+        } else plain.push(e);
       }
-      blocks.push({ type: "divider" });
+      const hidden = entries.length - shown.length;
+
+      if (withThumbnail.length === 0) {
+        blocks.push({
+          type: "section",
+          text: { type: "mrkdwn", text: `${heading}\n${fmtEntries(plain, hidden)}` },
+        });
+      } else {
+        blocks.push({ type: "section", text: { type: "mrkdwn", text: heading } });
+        for (const e of withThumbnail) {
+          blocks.push({
+            type: "section",
+            text: { type: "mrkdwn", text: `• ${linked(e)}` },
+            accessory: {
+              type: "image",
+              image_url: /** @type {string} */ (e.thumbnail),
+              alt_text: e.name.slice(0, 200) || label,
+            },
+          });
+        }
+        if (plain.length > 0 || hidden > 0) {
+          blocks.push({
+            type: "section",
+            text: { type: "mrkdwn", text: fmtEntries(plain, hidden) },
+          });
+        }
+      }
+      if (removed) {
+        blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: REMOVED_NOTE }] });
+      }
     }
+    blocks.push({ type: "divider" });
   }
 
   if (!hasAny) {
@@ -201,22 +254,69 @@ function formatWhen(raw) {
 }
 
 /**
- * Format a list of changed items for Slack. Accepts `{ key, name }` objects
- * or plain strings; everything is `escapeSlack`'d before output.
+ * @typedef {{ name: string, link?: string, thumbnail?: string }} Entry
+ */
+
+/**
+ * Payload items as display entries: the name (unescaped), plus any link and
+ * thumbnail found for it. Accepts `{ key, name }` objects or plain strings.
  *
  * @param {Array<string | { name?: string, key?: string }>} items
+ * @param {import("./asset-details.js").ItemKind} kind
+ * @param {import("./asset-details.js").AssetIndex | null | undefined} assets
+ * @returns {Entry[]}
  */
-function fmtItems(items) {
-  const names = items
-    .map((item) => (typeof item === "string" ? item : item.name || item.key || ""))
-    .filter((n) => typeof n === "string" && n.length > 0)
-    .map(escapeSlack);
+function toEntries(items, kind, assets) {
+  /** @type {Entry[]} */
+  const out = [];
+  for (const item of items) {
+    const name = typeof item === "string" ? item : item?.name || item?.key || "";
+    if (typeof name !== "string" || name.length === 0) continue;
+    const d = detailsFor(assets, kind, item);
+    out.push({
+      name,
+      ...(d.link ? { link: d.link } : {}),
+      ...(d.thumbnail ? { thumbnail: d.thumbnail } : {}),
+    });
+  }
+  return out;
+}
 
-  const shown = names.slice(0, MAX_ITEMS_DISPLAY);
-  const rest = names.length - MAX_ITEMS_DISPLAY;
+/**
+ * An entry's name, escaped, as a link when it has one. `|` would end Slack's
+ * link label early, so it is shown as a similar-looking character there.
+ *
+ * @param {Entry} e
+ */
+function linked(e) {
+  const name = escapeSlack(e.name);
+  if (!e.link) return name;
+  return `<${e.link}|${name.replace(/\|/g, "∣")}>`;
+}
 
-  let result = shown.map((n) => `• ${n}`).join("\n");
-  if (rest > 0) result += `\n_…and ${rest} more_`;
+/**
+ * A bullet list of entries for one section, kept under Slack's 3000-character
+ * section limit; whatever doesn't fit joins the "…and N more" count.
+ *
+ * @param {Entry[]} entries
+ * @param {number} hidden  entries already left out
+ */
+function fmtEntries(entries, hidden) {
+  /** @type {string[]} */
+  const lines = [];
+  let length = 0;
+  let rest = hidden;
+  for (let i = 0; i < entries.length; i++) {
+    const line = `• ${linked(/** @type {Entry} */ (entries[i]))}`;
+    if (length + line.length + 1 > MAX_SECTION_CHARS - 40) {
+      rest += entries.length - i;
+      break;
+    }
+    lines.push(line);
+    length += line.length + 1;
+  }
+  let result = lines.join("\n");
+  if (rest > 0) result += `${result ? "\n" : ""}_…and ${rest} more_`;
   return result;
 }
 

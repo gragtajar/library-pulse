@@ -21,7 +21,7 @@
  */
 
 import supabase from "./supabase.js";
-import { decrypt } from "./encryption.js";
+import { decrypt, encrypt } from "./encryption.js";
 import { fetchWithTimeout } from "./http.js";
 import { logger } from "./logger.js";
 import { ForbiddenError, UpstreamError, ValidationError } from "./errors.js";
@@ -81,4 +81,110 @@ export async function assertFileAccess(figmaUserId, fileKey) {
   const body = await res.text().catch(() => "");
   logger.warn("figma_webhooks_list_failed", { status: res.status, body: body.slice(0, 200) });
   throw new UpstreamError(`figma_webhooks_list_${res.status}`);
+}
+
+/** Refresh a token this long before it expires. */
+const REFRESH_MARGIN_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * A usable access token for a webhook's owner, for calls made when no one is
+ * present (the webhook). Refreshes the stored token when it has expired or
+ * expires within a week. Figma: "By default, access tokens expire after 90
+ * days. If your integration is long-lived, you'll need to regularly replace
+ * stored tokens. You do this using a refresh token." Refreshing ends the old
+ * token ("Figma only maintains one access token per app for a user"), so the
+ * new one is stored at once.
+ * (developers.figma.com/docs/rest-api/oauth-apps/#refreshing-tokens)
+ *
+ * Never throws: returns null when there is no usable token.
+ *
+ * @param {string} figmaUserId
+ * @returns {Promise<{ token: string, scopes: string | null } | null>}
+ */
+export async function getOwnerFigmaToken(figmaUserId) {
+  const { data: tok, error } = await supabase
+    .from("figma_tokens")
+    .select("access_token_enc, refresh_token_enc, expires_at, scopes")
+    .eq("figma_user_id", figmaUserId)
+    .maybeSingle();
+  if (error || !tok || !tok.access_token_enc) return null;
+
+  /** @param {string} enc */
+  const open = (enc) => {
+    try {
+      return decrypt(enc);
+    } catch {
+      logger.error("figma_token_decrypt_failed", { figma_user_id: figmaUserId });
+      return null;
+    }
+  };
+
+  const scopes = tok.scopes ?? null;
+  const expiresAt = tok.expires_at ? new Date(tok.expires_at).getTime() : null;
+  const stillValid = expiresAt == null || expiresAt > Date.now();
+  if (expiresAt == null || expiresAt - Date.now() > REFRESH_MARGIN_MS) {
+    const token = open(tok.access_token_enc);
+    return token ? { token, scopes } : null;
+  }
+
+  const refreshToken = tok.refresh_token_enc ? open(tok.refresh_token_enc) : null;
+  const refreshed = refreshToken ? await refreshFigmaToken(refreshToken) : null;
+  if (!refreshed) {
+    const token = stillValid ? open(tok.access_token_enc) : null;
+    return token ? { token, scopes } : null;
+  }
+
+  const { error: saveErr } = await supabase
+    .from("figma_tokens")
+    .update({
+      access_token_enc: encrypt(refreshed.accessToken),
+      expires_at: refreshed.expiresAt,
+    })
+    .eq("figma_user_id", figmaUserId);
+  if (saveErr) logger.warn("figma_token_refresh_save_failed", { err: saveErr });
+  else logger.info("figma_token_refreshed", { figma_user_id: figmaUserId });
+  return { token: refreshed.accessToken, scopes };
+}
+
+/**
+ * POST https://api.figma.com/v1/oauth/refresh, with the app's client ID and
+ * secret as HTTP Basic auth and the refresh token in a form body, as Figma
+ * documents it. Returns null on any failure.
+ *
+ * @param {string} refreshToken
+ * @returns {Promise<{ accessToken: string, expiresAt: string | null } | null>}
+ */
+export async function refreshFigmaToken(refreshToken) {
+  const id = process.env.FIGMA_CLIENT_ID;
+  const secret = process.env.FIGMA_CLIENT_SECRET;
+  if (!id || !secret) {
+    logger.warn("figma_token_refresh_unconfigured");
+    return null;
+  }
+  try {
+    const res = await fetchWithTimeout("https://api.figma.com/v1/oauth/refresh", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`,
+      },
+      body: new URLSearchParams({ refresh_token: refreshToken }),
+      timeoutMs: 8_000,
+    });
+    if (!res.ok) {
+      logger.warn("figma_token_refresh_failed", { status: res.status });
+      return null;
+    }
+    /** @type {any} */
+    const data = await res.json();
+    if (typeof data?.access_token !== "string" || !data.access_token) return null;
+    const expiresAt =
+      typeof data.expires_in === "number"
+        ? new Date(Date.now() + data.expires_in * 1000).toISOString()
+        : null;
+    return { accessToken: data.access_token, expiresAt };
+  } catch (err) {
+    logger.warn("figma_token_refresh_failed", { err });
+    return null;
+  }
 }

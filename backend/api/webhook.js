@@ -37,6 +37,7 @@ import { sendPublishEmails } from "../lib/email-delivery.js";
 import { sendPublishChats } from "../lib/gchat-delivery.js";
 import { rememberVercelOidcToken } from "../lib/google-app-auth.js";
 import { collectBatch, forgetBatch, partGroup, storePart } from "../lib/publish-batch.js";
+import { lookupAssets } from "../lib/figma-assets.js";
 
 const SLACK_POST_CONCURRENCY = 4;
 
@@ -151,7 +152,7 @@ export default withErrorHandling(
     }
 
     // Migration 009 not run: send this event on its own, as before.
-    const results = await deliverToConfigs(configs, payload, fileKey, partKey);
+    const results = await deliverToConfigs(configs, payload, fileKey, partKey, wh.figma_user_id);
     return res.status(200).json({ status: "processed", results });
   },
 );
@@ -207,11 +208,19 @@ async function sendWhenComplete(partId, group) {
       return;
     }
 
+    // The webhook's owner: their Figma token looks up item details.
+    const { data: owner } = await supabase
+      .from("figma_webhooks")
+      .select("figma_user_id")
+      .eq("webhook_id", group.webhook_id)
+      .maybeSingle();
+
     const results = await deliverToConfigs(
       configs,
       batch.payload,
       group.figma_file_key,
       batch.eventKey,
+      owner?.figma_user_id ?? null,
     );
     logger.info("publish_batch_sent", {
       file_key: group.figma_file_key,
@@ -236,10 +245,13 @@ async function sendWhenComplete(partId, group) {
  * @param {Record<string, any>} payload
  * @param {string} fileKey
  * @param {string} eventKey
+ * @param {string | null | undefined} ownerFigmaUserId  whose Figma token looks up item details
  * @returns {Promise<Array<{configId: string, sent: number, failed: number, skipped: number}>>}
  */
-async function deliverToConfigs(configs, payload, fileKey, eventKey) {
+async function deliverToConfigs(configs, payload, fileKey, eventKey, ownerFigmaUserId) {
   const text = fallbackText(payload);
+  // Thumbnails and links for the items, once per publish (lib/figma-assets.js).
+  const assets = await lookupAssets(payload, ownerFigmaUserId);
 
   /** @type {Array<{configId: string, sent: number, failed: number, skipped: number}>} */
   const allResults = [];
@@ -249,7 +261,7 @@ async function deliverToConfigs(configs, payload, fileKey, eventKey) {
     // deduped per recipient like channels are. A row without the column
     // (not-yet-migrated database) is a Slack config.
     if (/** @type {any} */ (config).destination === "email") {
-      const r = await sendPublishEmails({ config, payload, fileKey, eventKey });
+      const r = await sendPublishEmails({ config, payload, fileKey, eventKey, assets });
       await updateDeliveryStatus(config, r.errorCodes, r.failed);
       logger.info("webhook_config_dispatched", {
         config_id: config.id,
@@ -271,7 +283,7 @@ async function deliverToConfigs(configs, payload, fileKey, eventKey) {
     // Google Chat destination (migration 007): one post per chosen space, as
     // the app, deduped per space like channels are.
     if (/** @type {any} */ (config).destination === "gchat") {
-      const r = await sendPublishChats({ config, payload, fileKey, eventKey });
+      const r = await sendPublishChats({ config, payload, fileKey, eventKey, assets });
       await updateDeliveryStatus(config, r.errorCodes, r.failed);
       logger.info("webhook_config_dispatched", {
         config_id: config.id,
@@ -309,10 +321,17 @@ async function deliverToConfigs(configs, payload, fileKey, eventKey) {
 
     // Blocks are built per config: each file's config carries its own
     // optional team note (custom_message + validated custom_mentions).
-    const blocks = buildSlackBlocks(payload, fileKey, {
+    const custom = {
       text: /** @type {any} */ (config).custom_message ?? null,
       mentions: /** @type {any} */ (config).custom_mentions ?? [],
-    });
+    };
+    const blocks = buildSlackBlocks(payload, fileKey, custom, assets);
+    // Slack rejects a whole message whose image it can't fetch ("The API will
+    // reject any block payloads with inaccessible image URLs", a Slack
+    // maintainer in slackapi/bolt-js#1278), so keep a version without them.
+    const plainBlocks = hasThumbnails(assets)
+      ? buildSlackBlocks(payload, fileKey, custom, linksOnly(assets))
+      : null;
 
     const channels = /** @type {Array<{id?: string}|string>} */ (config.channels) ?? [];
     const channelIds = channels
@@ -336,7 +355,7 @@ async function deliverToConfigs(configs, payload, fileKey, eventKey) {
     for (const chunk of chunked(pending, SLACK_POST_CONCURRENCY)) {
       const results = await Promise.allSettled(
         chunk.map((channelId) =>
-          postToSlack(botToken, channelId, text, blocks, config.id, fileKey, eventKey),
+          postToSlack(botToken, channelId, text, blocks, plainBlocks, config.id, fileKey, eventKey),
         ),
       );
       for (const r of results) {
@@ -392,24 +411,47 @@ async function updateDeliveryStatus(config, errorCodes, failed) {
 /**
  * Post one Slack message and persist the result to `notification_log`
  * (including `event_key`, which is what makes per-channel dedupe work).
+ * If Slack refuses the blocks (`invalid_blocks`, which an unfetchable image
+ * causes) and a version without images exists, post that instead: the
+ * update still arrives, with every item and link.
  *
  * @param {string} botToken
  * @param {string} channelId
  * @param {string} text
  * @param {any[]} blocks
+ * @param {any[] | null} plainBlocks  the same message without images, if it had any
  * @param {string} configId
  * @param {string} fileKey
  * @param {string} eventKey
  */
-async function postToSlack(botToken, channelId, text, blocks, configId, fileKey, eventKey) {
-  const slackRes = await fetchWithTimeout("https://slack.com/api/chat.postMessage", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${botToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ channel: channelId, text, blocks }),
-    timeoutMs: 8_000,
-  });
-  /** @type {any} */
-  const data = await slackRes.json();
+async function postToSlack(
+  botToken,
+  channelId,
+  text,
+  blocks,
+  plainBlocks,
+  configId,
+  fileKey,
+  eventKey,
+) {
+  /** @param {any[]} b */
+  const post = async (b) => {
+    const slackRes = await fetchWithTimeout("https://slack.com/api/chat.postMessage", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${botToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: channelId, text, blocks: b }),
+      timeoutMs: 8_000,
+    });
+    /** @type {any} */
+    const json = await slackRes.json();
+    return json;
+  };
+
+  let data = await post(blocks);
+  if (!data.ok && data.error === "invalid_blocks" && plainBlocks) {
+    logger.warn("slack_blocks_refused_retrying_without_images", { config_id: configId });
+    data = await post(plainBlocks);
+  }
 
   await supabase.from("notification_log").insert({
     configuration_id: configId,
@@ -425,6 +467,27 @@ async function postToSlack(botToken, channelId, text, blocks, configId, fileKey,
     throw new Error(`slack_api_error:${data.error}`);
   }
   return { ok: true, ts: data.ts };
+}
+
+/**
+ * @param {import("../lib/asset-details.js").AssetIndex} assets
+ */
+function hasThumbnails(assets) {
+  for (const d of assets.values()) if (d.thumbnail) return true;
+  return false;
+}
+
+/**
+ * The same details without thumbnails, for the image-free fallback.
+ *
+ * @param {import("../lib/asset-details.js").AssetIndex} assets
+ * @returns {import("../lib/asset-details.js").AssetIndex}
+ */
+function linksOnly(assets) {
+  /** @type {import("../lib/asset-details.js").AssetIndex} */
+  const out = new Map();
+  for (const [id, d] of assets) if (d.link) out.set(id, { link: d.link });
+  return out;
 }
 
 /**

@@ -140,7 +140,11 @@ describe("postMessage (app token)", () => {
     const ids = fetchMock.mock.calls.map((c) => new URL(c[0]).searchParams.get("requestId"));
     expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(ids[0]).toBe(ids[1]);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ text: "hello" });
+    // Chat markup is set explicitly: new Chat apps default to Markdown.
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      text: "hello",
+      markupSyntax: "MARKUP_SYNTAX_CHAT",
+    });
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer app-token");
   });
 

@@ -15,6 +15,8 @@
  * list (the plugin captures it from their browser) and labelled as such.
  */
 
+import { detailsFor } from "./asset-details.js";
+
 const MAX_ITEMS_DISPLAY = 20; // parity with slack-blocks.js
 const MAX_DESCRIPTION_CHARS = 1500;
 const MAX_SUBJECT_CHARS = 150;
@@ -40,7 +42,8 @@ const C = {
 const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
 /**
- * @typedef {{ label: string, created: unknown[], modified: unknown[], deleted: unknown[] }} Category
+ * @typedef {{ label: string, kind: import("./asset-details.js").ItemKind, created: unknown[], modified: unknown[], deleted: unknown[] }} Category
+ * @typedef {{ name: string, link?: string }} ItemEntry
  */
 
 /**
@@ -48,7 +51,8 @@ const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, 
  *
  * @param {Record<string, any>} payload  Figma LIBRARY_PUBLISH payload
  * @param {string} fileKey
- * @param {{ note?: string | null, timezone?: string | null, recipient: string, unsubscribeUrl: string }} opts
+ * @param {{ note?: string | null, timezone?: string | null, recipient: string, unsubscribeUrl: string, assets?: import("./asset-details.js").AssetIndex | null }} opts
+ *   `assets`: links for items (figma-assets.js). Email shows links only, no thumbnails.
  * @returns {{ subject: string, html: string, text: string }}
  */
 export function buildPublishEmail(payload, fileKey, opts) {
@@ -68,18 +72,21 @@ export function buildPublishEmail(payload, fileKey, opts) {
   const categories = [
     {
       label: "Components",
+      kind: "component",
       created: payload.created_components || [],
       modified: payload.modified_components || [],
       deleted: payload.deleted_components || [],
     },
     {
       label: "Styles",
+      kind: "style",
       created: payload.created_styles || [],
       modified: payload.modified_styles || [],
       deleted: payload.deleted_styles || [],
     },
     {
       label: "Variables / Tokens",
+      kind: "variable",
       created: payload.created_variables || [],
       modified: payload.modified_variables || [],
       deleted: payload.deleted_variables || [],
@@ -137,11 +144,16 @@ export function buildPublishEmail(payload, fileKey, opts) {
     hasAny = true;
     const parts = groups
       .map(([label, items, color]) => {
-        const names = itemNames(/** @type {unknown[]} */ (items));
+        // Removed items are gone from the library: never linked.
+        const entries = itemEntries(
+          /** @type {unknown[]} */ (items),
+          cat.kind,
+          label === "Removed" ? null : (opts.assets ?? null),
+        );
         return `
           <div style="margin-top:8px;">
-            <div style="font:600 12px/1.5 ${FONT};color:${color};">${label} (${names.length})</div>
-            ${list(names)}
+            <div style="font:600 12px/1.5 ${FONT};color:${color};">${label} (${entries.length})</div>
+            ${list(entries)}
           </div>`;
       })
       .join("");
@@ -194,11 +206,17 @@ export function buildPublishEmail(payload, fileKey, opts) {
     if (groups.length === 0) continue;
     lines.push(cat.label);
     for (const [label, items] of groups) {
-      const names = itemNames(/** @type {unknown[]} */ (items));
-      lines.push(`  ${label} (${names.length}):`);
-      for (const n of names.slice(0, MAX_ITEMS_DISPLAY)) lines.push(`    - ${n}`);
-      if (names.length > MAX_ITEMS_DISPLAY) {
-        lines.push(`    ...and ${names.length - MAX_ITEMS_DISPLAY} more`);
+      const entries = itemEntries(
+        /** @type {unknown[]} */ (items),
+        cat.kind,
+        label === "Removed" ? null : (opts.assets ?? null),
+      );
+      lines.push(`  ${label} (${entries.length}):`);
+      for (const e of entries.slice(0, MAX_ITEMS_DISPLAY)) {
+        lines.push(e.link ? `    - ${e.name}: ${e.link}` : `    - ${e.name}`);
+      }
+      if (entries.length > MAX_ITEMS_DISPLAY) {
+        lines.push(`    ...and ${entries.length - MAX_ITEMS_DISPLAY} more`);
       }
     }
     lines.push("");
@@ -313,26 +331,41 @@ function field(label, valueHtml) {
 
 /**
  * Item names from Figma's `{ key, name }` objects (or plain strings), in
- * payload order, unescaped.
+ * payload order, unescaped, each with its link when figma-assets.js found one.
  *
  * @param {unknown[]} items
- * @returns {string[]}
+ * @param {import("./asset-details.js").ItemKind} kind
+ * @param {import("./asset-details.js").AssetIndex | null} assets
+ * @returns {ItemEntry[]}
  */
-function itemNames(items) {
-  return items
-    .map((item) => {
-      if (typeof item === "string") return item;
+function itemEntries(items, kind, assets) {
+  /** @type {ItemEntry[]} */
+  const out = [];
+  for (const item of items) {
+    let name = "";
+    if (typeof item === "string") name = item;
+    else {
       const o = /** @type {{ name?: unknown, key?: unknown } | null} */ (item);
-      return typeof o?.name === "string" ? o.name : typeof o?.key === "string" ? o.key : "";
-    })
-    .filter((n) => n.length > 0);
+      name = typeof o?.name === "string" ? o.name : typeof o?.key === "string" ? o.key : "";
+    }
+    if (name.length === 0) continue;
+    const { link } = detailsFor(assets, kind, item);
+    out.push(link ? { name, link } : { name });
+  }
+  return out;
 }
 
-/** @param {string[]} names */
-function list(names) {
-  const shown = names.slice(0, MAX_ITEMS_DISPLAY);
-  const rest = names.length - MAX_ITEMS_DISPLAY;
-  const items = shown.map((n) => `<li style="margin:1px 0;">${esc(n)}</li>`).join("");
+/** @param {ItemEntry[]} entries */
+function list(entries) {
+  const shown = entries.slice(0, MAX_ITEMS_DISPLAY);
+  const rest = entries.length - MAX_ITEMS_DISPLAY;
+  const items = shown
+    .map((e) =>
+      e.link
+        ? `<li style="margin:1px 0;"><a href="${esc(e.link)}" style="color:${C.brand};">${esc(e.name)}</a></li>`
+        : `<li style="margin:1px 0;">${esc(e.name)}</li>`,
+    )
+    .join("");
   const more =
     rest > 0
       ? `<div style="font:italic 12px/1.5 ${FONT};color:${C.muted};margin-left:18px;">…and ${rest} more</div>`

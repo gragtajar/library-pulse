@@ -277,3 +277,82 @@ describe("publish_parts housekeeping", () => {
     expect(byKey.ancient).toBeUndefined();
   });
 });
+
+describe("/api/webhook — item details", () => {
+  const THUMB = "https://s3-alpha.figma.com/thumb.png?X-Amz-Expires=604800";
+
+  /** @param {Array<{ ok: boolean, error?: string }>} slackReplies */
+  function stubFetch(slackReplies) {
+    const replies = [...slackReplies];
+    const fetchMock = vi.fn(async (/** @type {string} */ url) => {
+      if (String(url).startsWith("https://api.figma.com/v1/components/k1")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ meta: { file_key: FILE, node_id: "1:2", thumbnail_url: THUMB } }),
+        };
+      }
+      if (String(url).startsWith("https://api.figma.com/")) {
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+      const r = replies.shift() ?? { ok: true };
+      return { ok: true, status: 200, json: async () => ({ ...r, ts: "1.0" }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  beforeEach(() => {
+    /** @type {any} */ (h.db.tables).figma_tokens = [
+      {
+        figma_user_id: "111111111",
+        access_token_enc: encrypt("owner-token"),
+        refresh_token_enc: null,
+        expires_at: new Date(Date.now() + 60 * 24 * 3600_000).toISOString(),
+        scopes: "webhooks:write webhooks:read library_assets:read",
+      },
+    ];
+  });
+
+  it("looks items up with the webhook owner's token and shows them in Slack", async () => {
+    const fetchMock = stubFetch([{ ok: true }]);
+    await publish(COMPONENTS);
+    await settle();
+
+    const figmaCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("api.figma.com"));
+    expect(figmaCalls[0]?.[1].headers.Authorization).toBe("Bearer owner-token");
+    const slackCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("slack.com"));
+    expect(slackCalls).toHaveLength(1);
+    const blocks = JSON.parse(slackCalls[0]?.[1].body).blocks;
+    const item = blocks.find((/** @type {any} */ b) => b.accessory);
+    expect(item.accessory.image_url).toBe(THUMB);
+    expect(item.text.text).toBe(
+      `• <https://www.figma.com/design/${FILE}/DS-Core?node-id=1-2|Button>`,
+    );
+  });
+
+  it("posts again without images when Slack refuses the blocks, keeping the links", async () => {
+    const fetchMock = stubFetch([{ ok: false, error: "invalid_blocks" }, { ok: true }]);
+    await publish(COMPONENTS);
+    await settle();
+
+    const slackCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("slack.com"));
+    expect(slackCalls).toHaveLength(2);
+    const retry = JSON.stringify(JSON.parse(slackCalls[1]?.[1].body).blocks);
+    expect(retry).not.toContain(THUMB);
+    expect(retry).toContain("node-id=1-2|Button>");
+
+    const logged = h.db.tables.notification_log ?? [];
+    expect(logged.map((r) => r.status)).toEqual(["sent"]);
+  });
+
+  it("sends the update without details when the owner has no usable token", async () => {
+    /** @type {any} */ (h.db.tables).figma_tokens = [];
+    const fetchMock = stubFetch([{ ok: true }]);
+    await publish(COMPONENTS);
+    await settle();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("api.figma.com"))).toBe(false);
+    const slackCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("slack.com"));
+    expect(JSON.stringify(JSON.parse(slackCalls[0]?.[1].body).blocks)).toContain("• Button");
+  });
+});

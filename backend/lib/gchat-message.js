@@ -16,6 +16,10 @@
 
 import { formatWhen } from "./email-message.js";
 import { CHAT_MESSAGE_MAX_BYTES } from "./google-chat.js";
+import { detailsFor, REMOVED_NOTE } from "./asset-details.js";
+
+/** Items in the preview card (one widget each; a card allows 100). */
+const MAX_CARD_ITEMS = 10;
 
 const MAX_ITEMS_DISPLAY = 20;
 const MAX_DESCRIPTION_CHARS = 1500;
@@ -31,7 +35,8 @@ export function escapeChat(v) {
 /**
  * @param {Record<string, any>} payload
  * @param {string} fileKey
- * @param {{ note?: string | null, timezone?: string | null }} [opts]
+ * @param {{ note?: string | null, timezone?: string | null, assets?: import("./asset-details.js").AssetIndex | null }} [opts]
+ *   `assets`: links for items (figma-assets.js); a linked name is `<url|name>`.
  * @returns {string}
  */
 export function buildChatText(payload, fileKey, opts = {}) {
@@ -47,30 +52,35 @@ export function buildChatText(payload, fileKey, opts = {}) {
   const note = typeof opts.note === "string" ? opts.note.trim().slice(0, MAX_NOTE_CHARS) : "";
   const link = `https://www.figma.com/file/${encodeURIComponent(payload.file_key || fileKey)}`;
 
+  const assets = opts.assets ?? null;
   const categories = [
     {
       label: "Components",
+      kind: /** @type {const} */ ("component"),
       created: payload.created_components,
       modified: payload.modified_components,
       deleted: payload.deleted_components,
     },
     {
       label: "Styles",
+      kind: /** @type {const} */ ("style"),
       created: payload.created_styles,
       modified: payload.modified_styles,
       deleted: payload.deleted_styles,
     },
     {
       label: "Variables",
+      kind: /** @type {const} */ ("variable"),
       created: payload.created_variables,
       modified: payload.modified_variables,
       deleted: payload.deleted_variables,
     },
   ].map((c) => ({
     label: c.label,
-    created: names(c.created),
-    modified: names(c.modified),
-    deleted: names(c.deleted),
+    created: names(c.created, c.kind, assets),
+    modified: names(c.modified, c.kind, assets),
+    // Removed items are gone from the library: never linked.
+    deleted: names(c.deleted, c.kind, null),
   }));
 
   /** @param {boolean} withNames */
@@ -97,7 +107,10 @@ export function buildChatText(payload, fileKey, opts = {}) {
       if (withNames) {
         if (c.created.length) lines.push(`- Added: ${list(c.created)}`);
         if (c.modified.length) lines.push(`- Modified: ${list(c.modified)}`);
-        if (c.deleted.length) lines.push(`- Removed: ${list(c.deleted)}`);
+        if (c.deleted.length) {
+          lines.push(`- Removed: ${list(c.deleted)}`);
+          lines.push(REMOVED_NOTE);
+        }
       }
     }
     if (!any) {
@@ -120,15 +133,26 @@ export function buildChatText(payload, fileKey, opts = {}) {
 }
 
 /**
+ * Item names, escaped, each as a `<url|name>` link when it has one.
+ *
  * @param {unknown} items
+ * @param {import("./asset-details.js").ItemKind} kind
+ * @param {import("./asset-details.js").AssetIndex | null} assets
  * @returns {string[]}
  */
-function names(items) {
+function names(items, kind, assets) {
   if (!Array.isArray(items)) return [];
-  return items
-    .map((it) => (typeof it === "string" ? it : it?.name))
-    .filter((n) => typeof n === "string" && n.length > 0)
-    .map((n) => escapeChat(String(n).slice(0, 80)));
+  /** @type {string[]} */
+  const out = [];
+  for (const it of items) {
+    const raw = typeof it === "string" ? it : it?.name;
+    if (typeof raw !== "string" || raw.length === 0) continue;
+    const name = escapeChat(String(raw).slice(0, 80));
+    const { link } = detailsFor(assets, kind, it);
+    // `|` would end the link label early; show a similar-looking character.
+    out.push(link ? `<${link}|${name.replace(/\|/g, "∣")}>` : name);
+  }
+  return out;
 }
 
 /** @param {string[]} all */
@@ -139,6 +163,65 @@ function list(all) {
 }
 
 /** The welcome / help / unknown-command replies the app sends in Chat. */
+/**
+ * A preview card for the items that have a thumbnail: one `decoratedText` row
+ * each, with the thumbnail as its icon and, for components, a tap that opens
+ * the component in Figma. Cards need app authentication, which the posts use
+ * ("Chat apps can create cards with app authentication":
+ * developers.google.com/workspace/chat/api/reference/rest/v1/spaces.messages).
+ * Returns no card when no item has a thumbnail.
+ *
+ * @param {Record<string, any>} payload
+ * @param {import("./asset-details.js").AssetIndex | null | undefined} assets
+ * @returns {Array<{ cardId: string, card: Record<string, any> }>}
+ */
+export function buildChatCards(payload, assets) {
+  if (!assets || assets.size === 0) return [];
+  /** @type {Array<[import("./asset-details.js").ItemKind, string, string, unknown]>} */
+  const lists = [
+    ["component", "Component", "added", payload.created_components],
+    ["component", "Component", "modified", payload.modified_components],
+    ["style", "Style", "added", payload.created_styles],
+    ["style", "Style", "modified", payload.modified_styles],
+  ];
+  /** @type {any[]} */
+  const widgets = [];
+  for (const [kind, noun, change, items] of lists) {
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      if (widgets.length >= MAX_CARD_ITEMS) break;
+      const { thumbnail, link } = detailsFor(assets, kind, item);
+      if (!thumbnail) continue;
+      const name = String((typeof item === "string" ? item : item?.name) || "").slice(0, 80);
+      if (!name) continue;
+      widgets.push({
+        decoratedText: {
+          startIcon: { iconUrl: thumbnail, altText: name },
+          topLabel: `${noun} ${change}`,
+          text: link ? `<a href="${escHtml(link)}">${escHtml(name)}</a>` : escHtml(name),
+          wrapText: true,
+          ...(link ? { onClick: { openLink: { url: link } } } : {}),
+        },
+      });
+    }
+  }
+  if (widgets.length === 0) return [];
+  return [{ cardId: "library-pulse-items", card: { sections: [{ header: "Preview", widgets }] } }];
+}
+
+/**
+ * Card text accepts a small set of HTML tags; escape user text for it.
+ *
+ * @param {string} s
+ */
+function escHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export const CHAT_REPLIES = {
   welcome:
     "Hi, I'm *Library Pulse*. I post an update here each time a Figma library that's connected to this space is published.\n" +

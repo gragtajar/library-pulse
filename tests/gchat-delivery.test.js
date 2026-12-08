@@ -195,7 +195,8 @@ describe("sendPublishChats", () => {
       ["app-token", "spaces/AAA", "ev1:cfg-1:spaces/AAA"],
       ["app-token", "spaces/BBB", "ev1:cfg-1:spaces/BBB"],
     ]);
-    const text = h.postMessage.mock.calls[0][2];
+    const { text, cardsV2 } = h.postMessage.mock.calls[0][2];
+    expect(cardsV2).toBeUndefined(); // no item details → no preview card
     expect(text).toContain("Published by *rajat*");
     expect(text).toContain("19:45 Asia/Kolkata");
     expect(text).toContain("💬 Heads up");
@@ -203,6 +204,36 @@ describe("sendPublishChats", () => {
       ["spaces/AAA", "sent", "ev1"],
       ["spaces/BBB", "sent", "ev1"],
     ]);
+  });
+
+  it("adds a preview card for items with a thumbnail, and posts text alone if Chat refuses it", async () => {
+    const thumb = "https://s3-alpha.figma.com/thumb.png";
+    const link = "https://www.figma.com/design/abcDEF123456/DS?node-id=1-2";
+    const payload = { ...PAYLOAD, created_components: [{ key: "c1", name: "Button" }] };
+    h.postMessage.mockImplementationOnce(async () => {
+      throw new ChatApiError("http_400", 400, "Invalid image URL");
+    });
+
+    const r = await sendPublishChats({
+      config: CONFIG,
+      payload,
+      fileKey: "abcDEF123456",
+      eventKey: "ev1",
+      assets: new Map([["component:c1", { thumbnail: thumb, link }]]),
+    });
+
+    expect(r).toMatchObject({ sent: 2, failed: 0 });
+    const calls = h.postMessage.mock.calls.map((c) => ({ space: c[1], msg: c[2], key: c[3] }));
+    // AAA: card refused → the text alone, under its own request ID.
+    expect(
+      calls[0]?.msg.cardsV2[0].card.sections[0].widgets[0].decoratedText.startIcon.iconUrl,
+    ).toBe(thumb);
+    expect(calls[1]).toMatchObject({ space: "spaces/AAA", key: "ev1:cfg-1:spaces/AAA:text" });
+    expect(calls[1]?.msg.cardsV2).toBeUndefined();
+    expect(calls[1]?.msg.text).toContain(`<${link}|Button>`);
+    // BBB: card accepted.
+    expect(calls[2]).toMatchObject({ space: "spaces/BBB", key: "ev1:cfg-1:spaces/BBB" });
+    expect(calls[2]?.msg.cardsV2).toHaveLength(1);
   });
 
   it("re-drives only the spaces a retry missed", async () => {
