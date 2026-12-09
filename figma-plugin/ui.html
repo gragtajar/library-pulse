@@ -1569,6 +1569,20 @@
           </div>
         </div>
 
+        <!-- Send test update: shown once the destination can receive one
+             (a channel, a space the app is in, or a confirmed address). -->
+        <div id="dash-test" style="display: none">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            id="btn-send-test"
+            onclick="sendTestUpdate()"
+          >
+            Send test update
+          </button>
+          <div class="hint" id="dash-test-hint"></div>
+        </div>
+
         <div class="hint" id="dash-shared-note" style="margin-top: 8px"></div>
       </div>
     </main>
@@ -3824,7 +3838,110 @@
         document.getElementById("btn-toggle-active").textContent = active ? "Disable" : "Enable";
 
         applyStatus(config);
+        renderTestUpdate(config);
         showView("dashboard");
+      }
+
+      // "Send test update" appears only when a test can reach someone, the
+      // same rule the backend applies (lib/test-update.js): the file isn't
+      // paused or disconnected, and it has a channel, a space Library Pulse
+      // is in, or a confirmed address.
+      function testUpdateReady(config) {
+        if (!config || config.is_active === false) return false;
+        const status = config.delivery_status || "ok";
+        if (status === "figma_revoked" || status === "slack_revoked" || status === "google_revoked")
+          return false;
+        const dest = savedDestinationOf(config);
+        if (dest === "email") return recipientsOf(config).some((r) => r.status === "confirmed");
+        if (dest === "gchat") {
+          return (Array.isArray(config.gchat_memberships) ? config.gchat_memberships : []).some(
+            (m) => m && m.app_member === true && !m.muted,
+          );
+        }
+        return (config.channels || []).length > 0;
+      }
+
+      const TEST_UPDATE_HINTS = {
+        slack:
+          "Posts a short test message in the chosen channels, so you can check that updates arrive.",
+        gchat:
+          "Posts a short test message in the chosen spaces, so you can check that updates arrive.",
+        email:
+          "Emails a short test message to the confirmed addresses, so you can check that updates arrive.",
+      };
+
+      function renderTestUpdate(config) {
+        const ready = testUpdateReady(config);
+        document.getElementById("dash-test").style.display = ready ? "block" : "none";
+        document.getElementById("dash-test-hint").textContent =
+          TEST_UPDATE_HINTS[savedDestinationOf(config)] || "";
+      }
+
+      // Send one test update (api/config.js → lib/test-update.js), say what
+      // happened, and show the config as it now is: a failed send flags it
+      // like an update would, and the banner explains.
+      async function sendTestUpdate() {
+        const btn = document.getElementById("btn-send-test");
+        btn.disabled = true;
+        btn.textContent = "Sending…";
+        try {
+          const res = await api("/api/config", {
+            method: "PUT",
+            body: JSON.stringify({ fileKey: app.fileKey, sendTestUpdate: true }),
+          });
+          const data = await readJson(res);
+          if (!res.ok) {
+            throw new Error(friendlyError(data.error) || "The test update couldn't be sent.");
+          }
+          const said = testUpdateMessage(savedDestinationOf(data), data.testUpdate);
+          notify(said.text, said.isError);
+          showSharedConfig(data, data.isOwner === true);
+        } catch (e) {
+          notify(e.message || "The test update couldn't be sent.", true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Send test update";
+        }
+      }
+
+      // What a test send did, in one line for Figma's toast.
+      function testUpdateMessage(dest, counts) {
+        const c = Object.assign({ sent: 0, failed: 0, skipped: 0, total: 0 }, counts || {});
+        const noun = (n) =>
+          dest === "email"
+            ? n === 1
+              ? "address"
+              : "addresses"
+            : dest === "gchat"
+              ? n === 1
+                ? "space"
+                : "spaces"
+              : n === 1
+                ? "channel"
+                : "channels";
+        const tried = c.sent + c.failed;
+        if (c.sent > 0 && c.failed === 0) {
+          return {
+            text: `Test update sent to ${c.sent} ${noun(c.sent)}. Check that it arrived.`,
+            isError: false,
+          };
+        }
+        if (c.sent > 0) {
+          return {
+            text: `Test update sent to ${c.sent} of ${tried} ${noun(tried)}. See the notice in the plugin for the rest.`,
+            isError: true,
+          };
+        }
+        if (c.failed > 0) {
+          return {
+            text: "The test update couldn't be sent. See the notice in the plugin.",
+            isError: true,
+          };
+        }
+        return {
+          text: "Nothing was sent: Library Pulse was removed from the chosen spaces, or they paused updates.",
+          isError: true,
+        };
       }
 
       // Addresses on an email config, as stored: [{ email, status }] where
@@ -4196,6 +4313,14 @@
             return "Emails to that address bounce. Check it; to try again, remove it and add it back.";
           case "not_email_config":
             return "This file doesn't send email updates.";
+          case "test_update_limit":
+            return "This file has sent 5 test updates in the last 24 hours. Try again later.";
+          case "test_update_paused":
+            return "Updates are paused for this file. Enable them to send a test update.";
+          case "test_update_no_targets":
+            return "There's nowhere to send a test update yet.";
+          case "test_update_figma_revoked":
+            return "Figma access for this file was revoked. Reconnect Figma first.";
           default:
             return code || "";
         }

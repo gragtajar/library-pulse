@@ -180,6 +180,27 @@ function list(all) {
   return shown.join(", ") + (rest > 0 ? ` _…and ${rest} more_` : "");
 }
 
+/**
+ * The test message the dashboard's "Send test update" posts in each space:
+ * it says it is a test and that Library Pulse is connected, names the file,
+ * and links to it. The file name is escaped like in an update.
+ *
+ * @param {string | null | undefined} fileName
+ * @param {string} fileKey
+ * @returns {string}
+ */
+export function buildTestChatText(fileName, fileKey) {
+  const name = escapeChat(String(fileName || "Untitled").slice(0, 100));
+  const link = `https://www.figma.com/file/${encodeURIComponent(fileKey)}`;
+  return [
+    "*✅ Test message: Library Pulse is connected*",
+    `This is a test message. Library Pulse is successfully connected: an update will be posted in this space each time the Figma library *${name}* is published.`,
+    "An editor of the file sent this test from the Library Pulse plugin.",
+    "",
+    `<${link}|Open in Figma> · Library Pulse`,
+  ].join("\n");
+}
+
 /** The welcome / help / unknown-command replies the app sends in Chat. */
 /**
  * A preview card for the items that have a thumbnail: one `decoratedText` row

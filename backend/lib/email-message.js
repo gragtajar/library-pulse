@@ -234,6 +234,70 @@ export function buildPublishEmail(payload, fileKey, opts) {
 }
 
 /**
+ * The test email the dashboard's "Send test update" sends to each confirmed
+ * address: it says it is a test and that Library Pulse is connected, names
+ * the file and links to it, with the same footer and unsubscribe link as an
+ * update.
+ *
+ * @param {{ fileName: string | null | undefined, fileKey: string, recipient: string, unsubscribeUrl: string }} opts
+ * @returns {{ subject: string, html: string, text: string }}
+ */
+export function buildTestEmail(opts) {
+  const fileName = String(opts.fileName || "Untitled").slice(0, 100);
+  const figmaLink = `https://www.figma.com/file/${encodeURIComponent(opts.fileKey)}`;
+  const subject = `Test message: Library Pulse is connected to ${fileName}`.slice(
+    0,
+    MAX_SUBJECT_CHARS,
+  );
+  const intro = `This is a test message. Library Pulse is successfully connected: you'll get an email each time the Figma library “${fileName}” is published.`;
+  const sender = "An editor of the file sent this test from the Library Pulse plugin.";
+  const footer = `You're receiving this because ${opts.recipient} is on the notification list for “${fileName}” in Library Pulse, a Figma plugin. Any editor of that file can change the list.`;
+
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:${C.page};">
+  <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:${C.page};">${esc("This is a test message. Library Pulse is successfully connected.")}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.page};">
+    <tr><td align="center" style="padding:24px 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:${C.card};border:1px solid ${C.border};border-radius:8px;font:12px/1.5 ${FONT};color:${C.text};">
+        <tr><td style="padding:24px 24px 4px;">
+          <div style="font:600 11px/1.4 ${FONT};letter-spacing:.5px;text-transform:uppercase;color:${C.success};">Test message</div>
+          <div style="font:600 20px/1.3 ${FONT};color:${C.text};margin-top:4px;">Library Pulse is connected</div>
+        </td></tr>
+        <tr><td style="padding:8px 24px;font:13px/1.5 ${FONT};color:${C.text};">${esc(intro)}</td></tr>
+        <tr><td style="padding:0 24px 8px;font:12px/1.5 ${FONT};color:${C.muted};">${esc(sender)}</td></tr>
+        <tr><td style="padding:12px 24px 24px;">
+          <a href="${esc(figmaLink)}" style="display:inline-block;background:${C.brand};color:#ffffff;text-decoration:none;font:600 13px/1 ${FONT};padding:11px 16px;border-radius:6px;">Open in Figma</a>
+        </td></tr>
+      </table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;">
+        <tr><td style="padding:16px 8px;font:11px/1.5 ${FONT};color:${C.muted};">
+          ${esc(footer)}<br>
+          <a href="${esc(opts.unsubscribeUrl)}" style="color:${C.muted};">Unsubscribe</a>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body></html>`;
+
+  const text = [
+    "Test message: Library Pulse is connected",
+    "",
+    intro,
+    "",
+    sender,
+    "",
+    `Open in Figma: ${figmaLink}`,
+    "",
+    "--",
+    footer,
+    `Unsubscribe: ${opts.unsubscribeUrl}`,
+  ].join("\n");
+
+  return { subject, html, text };
+}
+
+/**
  * The double-opt-in confirmation.
  *
  * @param {{ fileName: string | null | undefined, recipient: string, confirmUrl: string }} opts

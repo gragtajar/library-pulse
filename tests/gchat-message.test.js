@@ -1,6 +1,11 @@
 // @ts-check
 import { describe, it, expect } from "vitest";
-import { buildChatText, CHAT_REPLIES, escapeChat } from "../backend/lib/gchat-message.js";
+import {
+  buildChatText,
+  buildTestChatText,
+  CHAT_REPLIES,
+  escapeChat,
+} from "../backend/lib/gchat-message.js";
 import { CHAT_MESSAGE_MAX_BYTES } from "../backend/lib/google-chat.js";
 
 const PAYLOAD = {
@@ -136,5 +141,25 @@ describe("the app's replies", () => {
       expect(Buffer.byteLength(v, "utf8")).toBeLessThan(2000);
       expect(v).not.toMatch(/<users\//);
     }
+  });
+});
+
+describe("the test message", () => {
+  it("says it is a test and that Library Pulse is connected, and links the file", () => {
+    expect(buildTestChatText("DS Core", "abcDEF123456")).toBe(
+      [
+        "*✅ Test message: Library Pulse is connected*",
+        "This is a test message. Library Pulse is successfully connected: an update will be posted in this space each time the Figma library *DS Core* is published.",
+        "An editor of the file sent this test from the Library Pulse plugin.",
+        "",
+        "<https://www.figma.com/file/abcDEF123456|Open in Figma> · Library Pulse",
+      ].join("\n"),
+    );
+  });
+
+  it("neutralises Chat's mention syntax in the file name", () => {
+    const t = buildTestChatText("<users/all>", "k");
+    expect(t).not.toContain("<users/all>");
+    expect(t).toContain("*‹users/all›*");
   });
 });
