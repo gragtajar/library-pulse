@@ -2368,7 +2368,8 @@
       }
 
       // ── Slack OAuth ──
-      let pollTimer = null;
+      // Cancels the Slack sign-in poll in progress, if any (pollAuthStatus).
+      let cancelSlackPoll = null;
 
       // Generate a CSRF state nonce as a valid RFC-4122 v4 UUID.
       //
@@ -2445,6 +2446,62 @@
         }
       }
 
+      // Poll /api/auth-status for a sign-in started with `state` until it
+      // completes, fails or runs out of time, and report the outcome exactly
+      // once. Each check starts only after the previous one has finished — a
+      // recursive setTimeout, which MDN recommends over setInterval when the
+      // work is async — so a slow check can no longer overlap the next one and
+      // fire "connected" twice. The deadline has its own timer, so a check that
+      // hangs can't hold it up. Returns a function that cancels the poll
+      // silently (used when a new sign-in replaces this one).
+      function pollAuthStatus(state, handlers) {
+        const intervalMs = handlers.intervalMs || 500;
+        const timeoutMs = handlers.timeoutMs || 180000;
+        let done = false;
+        let tickTimer = null;
+        let deadlineTimer = null;
+
+        function stop() {
+          done = true;
+          if (tickTimer) clearTimeout(tickTimer);
+          if (deadlineTimer) clearTimeout(deadlineTimer);
+          tickTimer = null;
+          deadlineTimer = null;
+        }
+
+        function finish(callback, value) {
+          if (done) return;
+          stop();
+          if (typeof callback !== "function") return;
+          try {
+            callback(value);
+          } catch (e) {
+            console.error("[Library Pulse] sign-in handler failed", e);
+          }
+        }
+
+        async function tick() {
+          tickTimer = null;
+          if (done) return;
+          try {
+            const res = await api(`/api/auth-status?state=${state}`);
+            const data = await readJson(res);
+            if (done) return;
+            if (data.status === "completed") return finish(handlers.onCompleted, data);
+            if (data.status === "failed") return finish(handlers.onFailed, data);
+            // The sign-in record outlived its ten minutes: the same as timing out.
+            if (data.status === "expired") return finish(handlers.onTimeout);
+          } catch (_) {
+            // Transient network error: keep trying until the deadline.
+          }
+          if (!done) tickTimer = setTimeout(tick, intervalMs);
+        }
+
+        deadlineTimer = setTimeout(() => finish(handlers.onTimeout), timeoutMs);
+        tickTimer = setTimeout(tick, intervalMs);
+        return stop;
+      }
+
       async function connectSlack(onDone) {
         const btn = document.getElementById("btn-connect-slack");
         if (!app.currentUser || !app.currentUser.id) {
@@ -2478,39 +2535,31 @@
           // Poll for completion
           setStatus("slack-status", "Waiting for authorization… (check your browser)", false);
 
-          pollTimer = setInterval(async () => {
-            try {
-              const statusRes = await api(`/api/auth-status?state=${state}`);
-              const statusData = await statusRes.json();
-
-              if (statusData.status === "completed") {
-                clearInterval(pollTimer);
-                app.slackConnected = true;
-                app.slackTeamId = statusData.data.slack_team_id;
-                app.slackTeamName = statusData.data.slack_team_name;
-                setStorage("slack_auth", statusData.data);
-                document.getElementById("slack-status").innerHTML = "";
-                notify("Slack connected!");
-                if (typeof onDone === "function") onDone();
-                else updateSetupState();
-              } else if (statusData.status === "failed") {
-                clearInterval(pollTimer);
-                btn.disabled = false;
-                setStatus("slack-status", "Authorization failed. Try again.", true);
-              }
-            } catch (e) {
-              // Polling error — keep trying
-            }
-          }, 500);
-
-          // Timeout after 3 minutes
-          setTimeout(() => {
-            if (pollTimer) {
-              clearInterval(pollTimer);
+          if (cancelSlackPoll) cancelSlackPoll();
+          cancelSlackPoll = pollAuthStatus(state, {
+            onCompleted(statusData) {
+              cancelSlackPoll = null;
+              app.slackConnected = true;
+              app.slackTeamId = statusData.data.slack_team_id;
+              app.slackTeamName = statusData.data.slack_team_name;
+              setStorage("slack_auth", statusData.data);
+              document.getElementById("slack-status").innerHTML = "";
+              notify("Slack connected!");
+              if (typeof onDone === "function") onDone();
+              else updateSetupState();
+            },
+            onFailed() {
+              cancelSlackPoll = null;
+              btn.disabled = false;
+              setStatus("slack-status", "Authorization failed. Try again.", true);
+            },
+            // After 3 minutes.
+            onTimeout() {
+              cancelSlackPoll = null;
               btn.disabled = false;
               setStatus("slack-status", "Timed out. Please try again.", true);
-            }
-          }, 180000);
+            },
+          });
         } catch (e) {
           btn.disabled = false;
           setStatus(
@@ -2525,7 +2574,8 @@
       // The same round trip as Slack: the backend records a pending session for
       // our state nonce and returns Google's authorize URL; the browser does the
       // sign-in and consent; we poll until the callback completes the session.
-      let googlePollTimer = null;
+      // Cancels the Google sign-in poll in progress, if any (pollAuthStatus).
+      let cancelGooglePoll = null;
 
       async function connectGoogle(onDone) {
         const btn = document.getElementById("btn-connect-gchat");
@@ -2553,50 +2603,39 @@
           openUrl(data.url);
           setStatus("gchat-status", "Waiting for Google sign-in… (check your browser)", false);
 
-          if (googlePollTimer) clearInterval(googlePollTimer);
-          googlePollTimer = setInterval(async () => {
-            try {
-              const statusRes = await api(`/api/auth-status?state=${state}`);
-              const statusData = await readJson(statusRes);
-              if (statusData.status === "completed") {
-                clearInterval(googlePollTimer);
-                googlePollTimer = null;
-                app.gchatConnected = true;
-                app.gchatInstallationId = statusData.data.google_installation_id;
-                app.gchatEmail = statusData.data.google_email || null;
-                // A new account means a new space list.
-                app.spacesLoaded = false;
-                app.spacesForKey = null;
-                setStorage("google_auth", statusData.data);
-                document.getElementById("gchat-status").innerHTML = "";
-                notify("Google Chat connected!");
-                if (typeof onDone === "function") onDone();
-                else updateSetupState();
-              } else if (statusData.status === "failed") {
-                clearInterval(googlePollTimer);
-                googlePollTimer = null;
-                btn.disabled = false;
-                setStatus(
-                  "gchat-status",
-                  statusData.data?.error === "scopes_declined"
-                    ? "Library Pulse needs both Google Chat permissions. Sign in with Google again and select all the permissions Google lists."
-                    : "Sign-in failed. Try again.",
-                  true,
-                );
-              }
-            } catch (e) {
-              // Polling error — keep trying
-            }
-          }, 500);
-
-          setTimeout(() => {
-            if (googlePollTimer) {
-              clearInterval(googlePollTimer);
-              googlePollTimer = null;
+          if (cancelGooglePoll) cancelGooglePoll();
+          cancelGooglePoll = pollAuthStatus(state, {
+            onCompleted(statusData) {
+              cancelGooglePoll = null;
+              app.gchatConnected = true;
+              app.gchatInstallationId = statusData.data.google_installation_id;
+              app.gchatEmail = statusData.data.google_email || null;
+              // A new account means a new space list.
+              app.spacesLoaded = false;
+              app.spacesForKey = null;
+              setStorage("google_auth", statusData.data);
+              document.getElementById("gchat-status").innerHTML = "";
+              notify("Google Chat connected!");
+              if (typeof onDone === "function") onDone();
+              else updateSetupState();
+            },
+            onFailed(statusData) {
+              cancelGooglePoll = null;
+              btn.disabled = false;
+              setStatus(
+                "gchat-status",
+                statusData.data?.error === "scopes_declined"
+                  ? "Library Pulse needs both Google Chat permissions. Sign in with Google again and select all the permissions Google lists."
+                  : "Sign-in failed. Try again.",
+                true,
+              );
+            },
+            onTimeout() {
+              cancelGooglePoll = null;
               btn.disabled = false;
               setStatus("gchat-status", "Timed out. Please try again.", true);
-            }
-          }, 180000);
+            },
+          });
         } catch (e) {
           btn.disabled = false;
           setStatus(
@@ -2802,7 +2841,8 @@
       // OAuth token with webhooks:write, so a one-time browser authorization is
       // unavoidable. We start it automatically instead of making it a manual step;
       // once done, the signed session token is stored and this never runs again.
-      let figmaPollTimer = null;
+      // Cancels the Figma sign-in poll in progress, if any (pollAuthStatus).
+      let cancelFigmaPoll = null;
 
       function makeSpinner() {
         const s = document.createElement("span");
@@ -2875,38 +2915,26 @@
           }
           openUrl(data.url);
 
-          if (figmaPollTimer) clearInterval(figmaPollTimer);
-          figmaPollTimer = setInterval(async () => {
-            try {
-              const statusRes = await api(`/api/auth-status?state=${state}`);
-              const statusData = await readJson(statusRes);
-
-              if (statusData.status === "completed") {
-                clearInterval(figmaPollTimer);
-                figmaPollTimer = null;
-                app.sessionToken = statusData.data.session_token;
-                setStorage("figma_auth", statusData.data);
-                markFigmaConnected();
-                notify("Figma connected!");
-                if (typeof onDone === "function") onDone();
-              } else if (statusData.status === "failed") {
-                clearInterval(figmaPollTimer);
-                figmaPollTimer = null;
-                figmaBannerError("Figma authorization failed. Tap Retry to try again.");
-              }
-            } catch (e) {
-              // Transient polling error — keep trying.
-            }
-          }, 500);
-
-          setTimeout(() => {
-            if (figmaPollTimer) {
-              clearInterval(figmaPollTimer);
-              figmaPollTimer = null;
+          if (cancelFigmaPoll) cancelFigmaPoll();
+          cancelFigmaPoll = pollAuthStatus(state, {
+            onCompleted(statusData) {
+              cancelFigmaPoll = null;
+              app.sessionToken = statusData.data.session_token;
+              setStorage("figma_auth", statusData.data);
+              markFigmaConnected();
+              notify("Figma connected!");
+              if (typeof onDone === "function") onDone();
+            },
+            onFailed() {
+              cancelFigmaPoll = null;
+              figmaBannerError("Figma authorization failed. Tap Retry to try again.");
+            },
+            onTimeout() {
+              cancelFigmaPoll = null;
               if (!app.figmaConnected)
                 figmaBannerError("Figma authorization timed out. Tap Retry.");
-            }
-          }, 180000);
+            },
+          });
         } catch (e) {
           figmaBannerError(e && e.message ? e.message : "Connection error. Check your network.");
         }
