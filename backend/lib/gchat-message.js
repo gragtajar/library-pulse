@@ -21,6 +21,7 @@ import { formatWhen } from "./email-message.js";
 import { CHAT_MESSAGE_MAX_BYTES } from "./google-chat.js";
 import { detailsFor, REMOVED_NOTE } from "./asset-details.js";
 import { linkSegments } from "./links.js";
+import { noteParts } from "./custom-note.js";
 
 /** Items in the preview card (one widget each; a card allows 100). */
 const MAX_CARD_ITEMS = 10;
@@ -39,8 +40,10 @@ export function escapeChat(v) {
 /**
  * @param {Record<string, any>} payload
  * @param {string} fileKey
- * @param {{ note?: string | null, timezone?: string | null, assets?: import("./asset-details.js").AssetIndex | null }} [opts]
+ * @param {{ note?: string | null, mentions?: import("./custom-note.js").Mention[] | null, members?: Set<string> | null, timezone?: string | null, assets?: import("./asset-details.js").AssetIndex | null }} [opts]
  *   `assets`: links for items (figma-assets.js); a linked name is `<url|name>`.
+ *   `mentions`, `members`: the custom message's picked mentions, and the
+ *   people in the space being posted to (see composeChatNote).
  * @returns {string}
  */
 export function buildChatText(payload, fileKey, opts = {}) {
@@ -50,7 +53,14 @@ export function buildChatText(payload, fileKey, opts = {}) {
   );
   const when = withUtc(payload.timestamp, opts.timezone);
   const description = typeof payload.description === "string" ? payload.description.trim() : "";
-  const note = typeof opts.note === "string" ? opts.note.trim().slice(0, MAX_NOTE_CHARS) : "";
+  const note =
+    typeof opts.note === "string"
+      ? composeChatNote(
+          opts.note.trim().slice(0, MAX_NOTE_CHARS),
+          opts.mentions,
+          opts.members ?? null,
+        )
+      : null;
   const link = `https://www.figma.com/file/${encodeURIComponent(payload.file_key || fileKey)}`;
 
   const assets = opts.assets ?? null;
@@ -94,7 +104,7 @@ export function buildChatText(payload, fileKey, opts = {}) {
         ? `*Description:* ${linkedDescription(description)}`
         : "_No description provided. Please add one when publishing._",
     );
-    if (note) lines.push(`💬 ${escapeChat(note)}`);
+    if (note) lines.push(`💬 ${note}`);
 
     let any = false;
     for (const c of categories) {
@@ -131,6 +141,46 @@ export function buildChatText(payload, fileKey, opts = {}) {
     text = text.slice(0, 20_000) + "\n_…_";
   }
   return text;
+}
+
+/**
+ * The team's custom message in Chat markup (lib/custom-note.js splits it):
+ * plain text escaped, each https:// address `<href|address as typed>` (as in
+ * the publisher's note), @all `<users/all>`, and a picked person
+ * `<users/{id}>` only when `members` says they are in this space. Elsewhere,
+ * or when the space's people couldn't be read (`members` null), their name
+ * stays plain "@Name": Google lets an app mention someone who isn't in the
+ * space but doesn't document what that shows. Mentions of a kind Chat doesn't
+ * have are shown as typed.
+ *
+ * @param {string | null | undefined} text
+ * @param {import("./custom-note.js").Mention[] | null | undefined} mentions
+ * @param {Set<string> | null} members  "users/…" names of the people in the space
+ * @returns {string | null}  null when there is no message
+ */
+export function composeChatNote(text, mentions, members) {
+  const parts = noteParts(text, mentions);
+  if (!parts) return null;
+  return parts
+    .map((p) => {
+      if (p.href) return `<${p.href}|${escapeChat(p.text)}>`;
+      const m = p.mention;
+      if (m?.type === "gchat_all" && m.id === "users/all") return "<users/all>";
+      if (m?.type === "gchat_user" && members?.has(m.id)) return `<${m.id}>`;
+      return escapeChat(p.text);
+    })
+    .join("");
+}
+
+/**
+ * Whether the custom message mentions a person (so posting it needs the
+ * space's people, to mention them only where they are).
+ *
+ * @param {string | null | undefined} text
+ * @param {import("./custom-note.js").Mention[] | null | undefined} mentions
+ */
+export function noteMentionsPeople(text, mentions) {
+  return (noteParts(text, mentions) ?? []).some((p) => p.mention?.type === "gchat_user");
 }
 
 /**

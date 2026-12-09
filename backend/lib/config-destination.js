@@ -150,7 +150,6 @@ export function planUpdate(body, existing, now) {
     }
     if (switching) {
       Object.assign(fields, { destination: "email" }, EMPTY[current]);
-      fields.custom_mentions = []; // mentions are a Slack-only concept
     }
   } else if (target === "gchat") {
     if (switching || body.gchatSpaces !== undefined) {
@@ -171,7 +170,6 @@ export function planUpdate(body, existing, now) {
     }
     if (switching) {
       Object.assign(fields, { destination: "gchat" }, EMPTY[current]);
-      fields.custom_mentions = [];
     }
   } else if (switching) {
     const slackTeamId = typeof body.slackTeamId === "string" ? body.slackTeamId : "";
@@ -186,10 +184,14 @@ export function planUpdate(body, existing, now) {
     }
   }
 
-  // A different destination starts with a clean delivery record.
+  // A different destination starts with a clean delivery record, and without
+  // the old destination's mentions: they can't be sent to the new one. (A
+  // write that also sends customMessage replaces them with its own, validated
+  // for the new destination.)
   if (switching) {
     fields.delivery_status = "ok";
     fields.last_delivery_error = null;
+    fields.custom_mentions = [];
   }
 
   return { destination: target, fields, addedEmails, addedSpaces };

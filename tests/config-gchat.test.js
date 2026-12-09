@@ -226,6 +226,34 @@ describe("PUT /api/config — Google Chat", () => {
     expect(res.body.spaceMemberships).toEqual({ added: 1, failed: 0, errors: [] });
   });
 
+  it("saves the custom message's Chat mentions, and drops Slack ones", async () => {
+    seed();
+    const chat = [
+      { id: "users/123456789", type: "gchat_user", label: "Asha Rao" },
+      { id: "users/all", type: "gchat_all", label: "all" },
+    ];
+    const res = await call("PUT", {
+      body: {
+        fileKey: FILE,
+        customMessage: "Hi @Asha Rao and @all",
+        customMentions: [...chat, { id: "U0PJ00001", type: "user", label: "PJ" }],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(configs()[0]).toMatchObject({
+      custom_message: "Hi @Asha Rao and @all",
+      custom_mentions: chat,
+    });
+    const bad = await call("PUT", {
+      body: {
+        fileKey: FILE,
+        customMessage: "Hi",
+        customMentions: [{ id: "users/abc", type: "gchat_user", label: "x" }],
+      },
+    });
+    expect(bad.statusCode).toBe(400);
+  });
+
   it("re-tries a stored space the app isn't in on any save, not only a new one", async () => {
     seed();
     // No membership row: the add was refused when the space was chosen.

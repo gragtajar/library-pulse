@@ -10,6 +10,7 @@ const h = vi.hoisted(() => {
     ),
     addAppToSpace: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
     postMessage: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
+    listPeople: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
     getAppAccessToken: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
     userAccessToken: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
   };
@@ -26,7 +27,13 @@ vi.mock("../backend/lib/google-chat.js", async (importOriginal) => {
   );
   h.addAppToSpace = vi.fn(async () => undefined);
   h.postMessage = vi.fn(async () => ({ name: "spaces/X/messages/1" }));
-  return { ...actual, addAppToSpace: h.addAppToSpace, postMessage: h.postMessage };
+  h.listPeople = vi.fn();
+  return {
+    ...actual,
+    addAppToSpace: h.addAppToSpace,
+    postMessage: h.postMessage,
+    listSpacePeople: h.listPeople,
+  };
 });
 vi.mock("../backend/lib/google-app-auth.js", async (importOriginal) => {
   const actual = /** @type {typeof import("../backend/lib/google-app-auth.js")} */ (
@@ -78,6 +85,7 @@ beforeEach(() => {
   h.db.reset({ gchat_spaces: [], notification_log: [] });
   h.addAppToSpace.mockClear();
   h.postMessage.mockClear();
+  h.listPeople.mockReset();
   h.getAppAccessToken.mockClear();
   h.userAccessToken.mockClear();
 });
@@ -326,5 +334,105 @@ describe("sendPublishChats", () => {
       eventKey: "ev5",
     });
     expect(r).toEqual({ sent: 0, failed: 0, skipped: 0, total: 0, errorCodes: [] });
+  });
+});
+
+describe("sendPublishChats — the custom message's mentions", () => {
+  const ASHA = { id: "users/111", type: "gchat_user", label: "Asha Rao" };
+  const ALL = { id: "users/all", type: "gchat_all", label: "all" };
+  const withNote = (
+    /** @type {any[]} */ mentions,
+    text = "Hi @Asha Rao and @all, see https://x.example/a",
+  ) => /** @type {any} */ ({ ...CONFIG, custom_message: text, custom_mentions: mentions });
+  /** @param {string} space */
+  const textIn = (space) => h.postMessage.mock.calls.find((c) => c[1] === space)?.[2]?.text ?? "";
+
+  it("mentions a person only in the spaces they're in; @all and links everywhere", async () => {
+    h.listPeople.mockImplementation(async (_t, space) => ({
+      members: space === "spaces/AAA" ? [{ name: "users/111", displayName: "Asha Rao" }] : [],
+      truncated: false,
+    }));
+    const r = await sendPublishChats({
+      config: withNote([ASHA, ALL]),
+      payload: PAYLOAD,
+      fileKey: "abcDEF123456",
+      eventKey: "evt",
+    });
+    expect(r).toMatchObject({ sent: 2, failed: 0 });
+    expect(textIn("spaces/AAA")).toContain(
+      "💬 Hi <users/111> and <users/all>, see <https://x.example/a|https://x.example/a>",
+    );
+    expect(textIn("spaces/BBB")).toContain(
+      "💬 Hi @Asha Rao and <users/all>, see <https://x.example/a|https://x.example/a>",
+    );
+    expect(h.listPeople.mock.calls.map((c) => c[1])).toEqual(["spaces/AAA", "spaces/BBB"]);
+  });
+
+  it("reads no space's people when nobody is mentioned by name", async () => {
+    await sendPublishChats({
+      config: withNote([ALL], "Ping @all"),
+      payload: PAYLOAD,
+      fileKey: "abcDEF123456",
+      eventKey: "evt",
+    });
+    expect(h.listPeople).not.toHaveBeenCalled();
+    expect(textIn("spaces/AAA")).toContain("💬 Ping <users/all>");
+  });
+
+  it("keeps names plain where the space's people can't be read, and still posts", async () => {
+    h.listPeople.mockRejectedValue(new ChatApiError("http_500", 500));
+    const r = await sendPublishChats({
+      config: withNote([ASHA]),
+      payload: PAYLOAD,
+      fileKey: "abcDEF123456",
+      eventKey: "evt",
+    });
+    expect(r).toMatchObject({ sent: 2, failed: 0 });
+    expect(textIn("spaces/AAA")).toContain("💬 Hi @Asha Rao and @all");
+  });
+
+  it("posts once more with plain names when Chat refuses the mentions", async () => {
+    h.listPeople.mockResolvedValue({
+      members: [{ name: "users/111", displayName: "Asha Rao" }],
+      truncated: false,
+    });
+    h.postMessage.mockImplementation(async (_t, _space, message) => {
+      if (message.text.includes("<users/")) throw new ChatApiError("http_400", 400);
+      return { name: "spaces/X/messages/1" };
+    });
+    const r = await sendPublishChats({
+      config: withNote([ASHA, ALL]),
+      payload: PAYLOAD,
+      fileKey: "abcDEF123456",
+      eventKey: "evt",
+    });
+    expect(r).toMatchObject({ sent: 2, failed: 0 });
+    // The async mock rejects rather than throws, so the posts that went
+    // through are the ones without a mention token.
+    const delivered = h.postMessage.mock.calls
+      .filter((c) => !c[2].text.includes("<users/"))
+      .map((call) => ({ call }));
+    expect(delivered).toHaveLength(2);
+    expect(h.postMessage).toHaveBeenCalledTimes(4);
+    for (const { call } of delivered) {
+      expect(call[2].text).toContain("💬 Hi @Asha Rao and @all");
+      expect(call[3]).toMatch(/:plain(:text)?$/);
+    }
+    h.postMessage.mockImplementation(async () => ({ name: "spaces/X/messages/1" }));
+  });
+
+  it("doesn't retry a refusal when the message has no mentions", async () => {
+    h.postMessage.mockImplementation(async () => {
+      throw new ChatApiError("http_400", 400);
+    });
+    const r = await sendPublishChats({
+      config: withNote([], "Plain note"),
+      payload: PAYLOAD,
+      fileKey: "abcDEF123456",
+      eventKey: "evt",
+    });
+    expect(r).toMatchObject({ sent: 0, failed: 2 });
+    expect(h.postMessage.mock.calls.some((c) => String(c[3]).includes(":plain"))).toBe(false);
+    h.postMessage.mockImplementation(async () => ({ name: "spaces/X/messages/1" }));
   });
 });

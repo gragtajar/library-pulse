@@ -35,6 +35,7 @@ const PUBLIC_PATHS = [
   "/api/gchat/start",
   "/api/gchat/callback",
   "/api/gchat/spaces",
+  "/api/gchat/members",
   "/api/gchat/events",
   "/api/email",
   "/api/webhook",

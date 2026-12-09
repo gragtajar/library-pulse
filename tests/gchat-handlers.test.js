@@ -20,6 +20,8 @@ const h = vi.hoisted(() => {
     verifyId: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
     refresh: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
     listSpaces: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
+    listPeople: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
+    appToken: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
     verifyChat: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
     assertFileAccess: /** @type {import("vitest").Mock} */ (/** @type {unknown} */ (null)),
   };
@@ -56,7 +58,15 @@ vi.mock("../backend/lib/google-chat.js", async (importOriginal) => {
     ],
     truncated: false,
   }));
-  return { ...actual, listSpaces: h.listSpaces };
+  h.listPeople = vi.fn();
+  return { ...actual, listSpaces: h.listSpaces, listSpacePeople: h.listPeople };
+});
+vi.mock("../backend/lib/google-app-auth.js", async (importOriginal) => {
+  const actual = /** @type {typeof import("../backend/lib/google-app-auth.js")} */ (
+    await importOriginal()
+  );
+  h.appToken = vi.fn(async () => "app-token");
+  return { ...actual, getAppAccessToken: h.appToken };
 });
 vi.mock("../backend/lib/gchat-events.js", async (importOriginal) => {
   const actual = /** @type {typeof import("../backend/lib/gchat-events.js")} */ (
@@ -113,6 +123,8 @@ beforeEach(() => {
   h.verifyId.mockReset();
   h.refresh.mockClear();
   h.listSpaces.mockClear();
+  h.listPeople.mockReset();
+  h.appToken.mockClear();
   h.verifyChat.mockClear();
   h.verifyChat.mockImplementation(async () => true);
 });
@@ -310,6 +322,103 @@ describe("GET /api/gchat/spaces", () => {
   });
 });
 
+describe("GET /api/gchat/members", () => {
+  const FILE = "abcDEF123456";
+  /**
+   * @param {Partial<Record<string, unknown>>} [over]
+   */
+  const seedConfig = (over = {}) =>
+    h.db.tables.configurations.push({
+      id: "cfg",
+      figma_file_key: FILE,
+      created_by: ME,
+      destination: "gchat",
+      gchat_spaces: [
+        { name: "spaces/AAA", display_name: "Design" },
+        { name: "spaces/BBB", display_name: "Ops" },
+        { name: "spaces/CCC", display_name: "New" },
+      ],
+      ...over,
+    });
+  const joined = (/** @type {string} */ name, member = true) =>
+    h.db.tables.gchat_spaces.push({ space_name: name, app_member: member });
+
+  it("lists each person once from the spaces the app has joined, sorted by name", async () => {
+    seedConfig();
+    joined("spaces/AAA");
+    joined("spaces/BBB");
+    joined("spaces/CCC", false); // removed from it
+    h.listPeople.mockImplementation(async (_token, space) =>
+      space === "spaces/AAA"
+        ? {
+            members: [
+              { name: "users/2", displayName: "Zoe" },
+              { name: "users/1", displayName: "Asha Rao" },
+              { name: "users/9", displayName: "" },
+            ],
+            truncated: false,
+          }
+        : { members: [{ name: "users/1", displayName: "Asha Rao" }], truncated: true },
+    );
+    const res = await call("members", { query: { fileKey: FILE } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({
+      members: [
+        { id: "users/1", name: "Asha Rao" },
+        { id: "users/2", name: "Zoe" },
+      ],
+      spacesPending: 1,
+      spacesFailed: 0,
+      truncated: true,
+    });
+    expect(h.listPeople.mock.calls.map((c) => c.slice(0, 2))).toEqual([
+      ["app-token", "spaces/AAA"],
+      ["app-token", "spaces/BBB"],
+    ]);
+  });
+
+  it("counts a space whose people Google didn't return, and still lists the rest", async () => {
+    seedConfig();
+    joined("spaces/AAA");
+    joined("spaces/BBB");
+    h.listPeople.mockImplementation(async (_token, space) => {
+      if (space === "spaces/BBB") throw Object.assign(new Error("x"), { code: "http_500" });
+      return { members: [{ name: "users/1", displayName: "Asha Rao" }], truncated: false };
+    });
+    const res = await call("members", { query: { fileKey: FILE } });
+    expect(res.body).toEqual({
+      members: [{ id: "users/1", name: "Asha Rao" }],
+      spacesPending: 1,
+      spacesFailed: 1,
+    });
+  });
+
+  it("asks Google nothing when no space has the app yet, or the file isn't on Google Chat", async () => {
+    seedConfig();
+    let res = await call("members", { query: { fileKey: FILE } });
+    expect(res.body).toEqual({ members: [], spacesPending: 3, spacesFailed: 0 });
+
+    h.db.tables.configurations = [];
+    seedConfig({ destination: "slack", gchat_spaces: [] });
+    res = await call("members", { query: { fileKey: FILE } });
+    expect(res.body).toEqual({ members: [], spacesPending: 0, spacesFailed: 0 });
+    expect(h.listPeople).not.toHaveBeenCalled();
+    expect(h.appToken).not.toHaveBeenCalled();
+  });
+
+  it("checks another editor's access, and needs a session and a saved file", async () => {
+    seedConfig({ created_by: OTHER });
+    joined("spaces/AAA");
+    h.listPeople.mockResolvedValue({ members: [], truncated: false });
+    expect((await call("members", { query: { fileKey: FILE } })).statusCode).toBe(200);
+    expect(h.assertFileAccess).toHaveBeenCalledWith(ME, FILE);
+
+    expect((await call("members", { as: null, query: { fileKey: FILE } })).statusCode).toBe(401);
+    expect((await call("members", { query: { fileKey: "zzzZZZ999999" } })).statusCode).toBe(404);
+    expect((await call("members", { query: { fileKey: "bad key" } })).statusCode).toBe(400);
+  });
+});
+
 describe("POST /api/gchat/events", () => {
   const SPACE = { name: "spaces/AAA", displayName: "Design", spaceType: "SPACE" };
 
@@ -347,7 +456,7 @@ describe("POST /api/gchat/events", () => {
 });
 
 describe("the grouped Function", () => {
-  it("exposes exactly the four handlers", () => {
-    expect(gchat.handlers).toEqual(["start", "callback", "spaces", "events"]);
+  it("exposes exactly the five handlers", () => {
+    expect(gchat.handlers).toEqual(["start", "callback", "spaces", "members", "events"]);
   });
 });

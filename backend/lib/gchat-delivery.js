@@ -19,10 +19,15 @@
 import supabase from "./supabase.js";
 import { logger } from "./logger.js";
 import { hasSentEmailDelivery, TEST_UPDATE_EVENT } from "./idempotency.js";
-import { addAppToSpace, ChatApiError, postMessage } from "./google-chat.js";
+import { addAppToSpace, ChatApiError, listSpacePeople, postMessage } from "./google-chat.js";
 import { AppAuthError, getAppAccessToken } from "./google-app-auth.js";
 import { userAccessToken } from "./google-installations.js";
-import { buildChatCards, buildChatText, buildTestChatText } from "./gchat-message.js";
+import {
+  buildChatCards,
+  buildChatText,
+  buildTestChatText,
+  noteMentionsPeople,
+} from "./gchat-message.js";
 import { UpstreamError } from "./errors.js";
 
 /** @typedef {{ name: string, display_name?: string }} ConfigSpace */
@@ -34,6 +39,7 @@ import { UpstreamError } from "./errors.js";
  * @property {unknown} [gchat_spaces]
  * @property {string | null} [gchat_timezone]
  * @property {string | null} [custom_message]
+ * @property {import("./custom-note.js").Mention[] | null} [custom_mentions]
  * @property {string | null} [google_installation_id]
  */
 
@@ -250,22 +256,31 @@ export async function sendPublishChats({ config, payload, fileKey, eventKey, ass
     return { sent, failed, skipped, total, errorCodes };
   }
 
-  const text = buildChatText(payload, fileKey, {
-    note: config.custom_message ?? null,
-    timezone: config.gchat_timezone ?? null,
-    assets,
-  });
+  const note = config.custom_message ?? null;
+  const mentions = Array.isArray(config.custom_mentions) ? config.custom_mentions : [];
+  const peopleMentioned = noteMentionsPeople(note, mentions);
+  /**
+   * @param {Set<string> | null} members
+   * @param {boolean} [withMentions]  false: every mention as plain text
+   */
+  const textFor = (members, withMentions = true) =>
+    buildChatText(payload, fileKey, {
+      note,
+      mentions: withMentions ? mentions : [],
+      members,
+      timezone: config.gchat_timezone ?? null,
+      assets,
+    });
+  // Without a mentioned person the text is the same in every space.
+  const shared = peopleMentioned ? null : textFor(null);
+  const plainText = textFor(null, false);
   const cardsV2 = buildChatCards(payload, assets);
 
   for (const space of pending) {
     try {
-      await postWithPreview(
-        appToken,
-        space.name,
-        text,
-        cardsV2,
-        `${eventKey}:${config.id}:${space.name}`,
-      );
+      const key = `${eventKey}:${config.id}:${space.name}`;
+      const text = shared ?? textFor(await peopleIn(appToken, space.name, config.id));
+      await postWithMentions(appToken, space.name, text, plainText, cardsV2, key);
       await logDelivery(config, fileKey, eventKey, space.name, null);
       sent++;
     } catch (err) {
@@ -371,6 +386,57 @@ export async function sendTestChats(config, runKey) {
     }
   }
   return { sent, failed, skipped, total, errorCodes };
+}
+
+/**
+ * The "users/…" names of the people in a space, so the custom message
+ * mentions a person only where they are; null when they can't be read (the
+ * names then stay plain text, and the update still goes out).
+ *
+ * @param {string} appToken
+ * @param {string} spaceName
+ * @param {string} configId
+ * @returns {Promise<Set<string> | null>}
+ */
+async function peopleIn(appToken, spaceName, configId) {
+  try {
+    const { members, truncated } = await listSpacePeople(appToken, spaceName);
+    if (truncated)
+      logger.info("gchat_members_truncated", { config_id: configId, space: spaceName });
+    return new Set(members.map((m) => m.name));
+  } catch (err) {
+    logger.warn("gchat_members_failed", {
+      config_id: configId,
+      space: spaceName,
+      code: err instanceof ChatApiError ? err.code : "unknown",
+      ...chatErrorFields(err),
+    });
+    return null;
+  }
+}
+
+/**
+ * Post the update; if Chat refuses it (400 or 403) and the custom message
+ * mentions anyone, post it once more with every name as plain text, so a
+ * refused mention (an @all a space doesn't allow, say) never costs the update
+ * itself. That retry has its own request ID, like the card fallback's.
+ *
+ * @param {string} appToken
+ * @param {string} spaceName
+ * @param {string} text        with this space's mentions
+ * @param {string} plainText   the same with no mentions
+ * @param {Array<{ cardId: string, card: Record<string, any> }>} cardsV2
+ * @param {string} idempotencyKey
+ */
+async function postWithMentions(appToken, spaceName, text, plainText, cardsV2, idempotencyKey) {
+  try {
+    return await postWithPreview(appToken, spaceName, text, cardsV2, idempotencyKey);
+  } catch (err) {
+    const refused = err instanceof ChatApiError && (err.status === 400 || err.status === 403);
+    if (!refused || text === plainText) throw err;
+    logger.warn("gchat_mentions_refused", { space: spaceName, ...chatErrorFields(err) });
+    return postWithPreview(appToken, spaceName, plainText, cardsV2, `${idempotencyKey}:plain`);
+  }
 }
 
 /**

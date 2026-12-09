@@ -1,6 +1,8 @@
 // @ts-check
 import { describe, it, expect } from "vitest";
 import { buildSlackBlocks, composeCustomNote } from "../backend/lib/slack-blocks.js";
+import { composeChatNote, noteMentionsPeople } from "../backend/lib/gchat-message.js";
+import { noteParts } from "../backend/lib/custom-note.js";
 import { assertCustomMessage, assertMentionList } from "../backend/lib/validators.js";
 import { ValidationError } from "../backend/lib/errors.js";
 
@@ -53,6 +55,135 @@ describe("composeCustomNote", () => {
   });
 });
 
+describe("composeCustomNote — channels, @here/@channel and links", () => {
+  const DESIGN = /** @type {const} */ ({ id: "C0DESIGN01", type: "channel", label: "design" });
+  const HERE = /** @type {const} */ ({ id: "here", type: "special", label: "here" });
+  const CHANNEL = /** @type {const} */ ({ id: "channel", type: "special", label: "channel" });
+
+  it("turns a picked #channel into a channel link, and picked @here/@channel into pings", () => {
+    expect(composeCustomNote("@here new tokens, see #design", [HERE, DESIGN])).toBe(
+      "<!here> new tokens, see <#C0DESIGN01>",
+    );
+    expect(composeCustomNote("@channel please review", [CHANNEL])).toBe("<!channel> please review");
+  });
+
+  it("leaves a typed #name, @here or @everyone that wasn't picked as plain text", () => {
+    expect(composeCustomNote("#design @here @everyone @channel", [])).toBe(
+      "#design @here @everyone @channel",
+    );
+    // "@design" is not the channel's text ("#design" is).
+    expect(composeCustomNote("@design", [DESIGN])).toBe("@design");
+  });
+
+  it("links https:// addresses only, with the address as typed", () => {
+    expect(
+      composeCustomNote(
+        "Docs: https://x.example/a?b=1&c=2. Old: http://y.example www.z.example",
+        [],
+      ),
+    ).toBe(
+      "Docs: <https://x.example/a?b=1&amp;c=2|https://x.example/a?b=1&amp;c=2>. Old: http://y.example www.z.example",
+    );
+  });
+
+  it("finds links only between mentions, so a picked mention inside an address wins", () => {
+    expect(composeCustomNote("https://x.example/#design", [DESIGN])).toBe(
+      "<https://x.example/|https://x.example/><#C0DESIGN01>",
+    );
+  });
+
+  it("never sends a mention of a kind Slack doesn't have", () => {
+    expect(
+      composeCustomNote("@Asha and @all", [
+        { id: "users/1", type: "gchat_user", label: "Asha" },
+        { id: "users/all", type: "gchat_all", label: "all" },
+      ]),
+    ).toBe("@Asha and @all");
+    expect(
+      composeCustomNote("@everyone", [
+        /** @type {any} */ ({ id: "everyone", type: "special", label: "everyone" }),
+      ]),
+    ).toBe("@everyone");
+  });
+
+  it("stays within the limit it is given, ending with …", () => {
+    const amp = composeCustomNote("&".repeat(500), [], 100);
+    expect(amp).toBe(`${"&amp;".repeat(19)}…`);
+    expect(/** @type {string} */ (amp).length).toBeLessThanOrEqual(100);
+    // A link or mention that doesn't fit is left out whole.
+    const link = composeCustomNote(`See https://x.example/${"a".repeat(80)}`, [], 60);
+    expect(link).toBe("See …");
+    expect(composeCustomNote("short", [], 100)).toBe("short");
+  });
+
+  it("is posted in a verbatim section, so Slack adds no links or mentions of its own", () => {
+    const blocks = buildSlackBlocks({ file_name: "DS", file_key: "k" }, "k", {
+      text: "@here see #design and https://x.example",
+      mentions: [HERE, DESIGN],
+    });
+    const note = blocks.find((b) => b?.text?.text?.startsWith("💬"));
+    expect(note.text).toEqual({
+      type: "mrkdwn",
+      text: "💬 <!here> see <#C0DESIGN01> and <https://x.example/|https://x.example>",
+      verbatim: true,
+    });
+  });
+});
+
+describe("composeChatNote", () => {
+  const ASHA = /** @type {const} */ ({ id: "users/111", type: "gchat_user", label: "Asha Rao" });
+  const ALL = /** @type {const} */ ({ id: "users/all", type: "gchat_all", label: "all" });
+
+  it("mentions a picked person who is in the space, @all, and links https:// addresses", () => {
+    expect(
+      composeChatNote(
+        "Hi @Asha Rao, @all: https://x.example/a",
+        [ASHA, ALL],
+        new Set(["users/111"]),
+      ),
+    ).toBe("Hi <users/111>, <users/all>: <https://x.example/a|https://x.example/a>");
+  });
+
+  it("keeps the name plain where the person isn't in the space, or nobody knows", () => {
+    expect(composeChatNote("Hi @Asha Rao", [ASHA], new Set(["users/222"]))).toBe("Hi @Asha Rao");
+    expect(composeChatNote("Hi @Asha Rao", [ASHA], null)).toBe("Hi @Asha Rao");
+  });
+
+  it("neutralises typed mention syntax, Slack mentions and unpicked @all", () => {
+    expect(
+      composeChatNote(
+        "<users/all> @all @here #design",
+        [
+          { id: "here", type: "special", label: "here" },
+          { id: "C0DESIGN01", type: "channel", label: "design" },
+        ],
+        null,
+      ),
+    ).toBe("‹users/all› @all @here #design");
+  });
+
+  it("returns null without a message, and says whether a person is mentioned", () => {
+    expect(composeChatNote("  ", [ALL], null)).toBeNull();
+    expect(noteMentionsPeople("Hi @Asha Rao", [ASHA])).toBe(true);
+    expect(noteMentionsPeople("Hi @all", [ASHA, ALL])).toBe(false);
+    expect(noteMentionsPeople(null, [ASHA])).toBe(false);
+  });
+});
+
+describe("noteParts", () => {
+  it("splits a message into mentions, links and plain text, trimmed", () => {
+    expect(
+      noteParts("  @PJ see https://x.example.  ", [{ id: "U0PJ00001", type: "user", label: "PJ" }]),
+    ).toEqual([
+      { text: "@PJ", mention: { id: "U0PJ00001", type: "user", label: "PJ" } },
+      { text: " see " },
+      { text: "https://x.example", href: "https://x.example/" },
+      { text: "." },
+    ]);
+    expect(noteParts("", [])).toBeNull();
+  });
+});
+
 describe("buildSlackBlocks with a custom note", () => {
   const payload = { file_name: "DS", file_key: "k" };
 
@@ -88,6 +219,54 @@ describe("assertCustomMessage", () => {
     expect(() => assertCustomMessage(42)).toThrow(ValidationError);
     expect(() => assertCustomMessage("x".repeat(501))).toThrow(ValidationError);
     expect(assertCustomMessage("x".repeat(500))).toHaveLength(500);
+  });
+});
+
+describe("assertMentionList — per destination", () => {
+  const SLACK_ALL = [
+    { id: "U012ABC3DE", type: "user", label: "Rajat" },
+    { id: "S0614TZR7", type: "usergroup", label: "design-team" },
+    { id: "C0DESIGN01", type: "channel", label: "design" },
+    { id: "G0PRIVATE1", type: "channel", label: "secret" },
+    { id: "here", type: "special", label: "here" },
+    { id: "channel", type: "special", label: "channel" },
+  ];
+  const CHAT_ALL = [
+    { id: "users/123456789012345678901", type: "gchat_user", label: "Asha Rao" },
+    { id: "users/all", type: "gchat_all", label: "all" },
+  ];
+
+  it("accepts Slack's kinds for Slack and Chat's for Google Chat", () => {
+    expect(assertMentionList(SLACK_ALL, "slack")).toEqual(SLACK_ALL);
+    expect(assertMentionList(CHAT_ALL, "gchat")).toEqual(CHAT_ALL);
+  });
+
+  it("drops another destination's kinds, and every mention of an email config", () => {
+    expect(assertMentionList([...SLACK_ALL, ...CHAT_ALL], "gchat")).toEqual(CHAT_ALL);
+    expect(assertMentionList([...SLACK_ALL, ...CHAT_ALL], "slack")).toEqual(SLACK_ALL);
+    expect(assertMentionList([...SLACK_ALL, ...CHAT_ALL], "email")).toEqual([]);
+  });
+
+  it("refuses unknown kinds, bad ids, and special mentions under another label", () => {
+    const bad = [
+      { id: "everyone", type: "special", label: "everyone" },
+      { id: "here", type: "special", label: "everyone" },
+      { id: "D0DIRECT01", type: "channel", label: "dm" },
+      { id: "C0X", type: "channel", label: "short" },
+      { id: "users/abc", type: "gchat_user", label: "x" },
+      { id: "users/all", type: "gchat_all", label: "everyone" },
+      { id: "U012ABC3DE", type: "admin", label: "x" },
+    ];
+    for (const entry of bad) {
+      const dest = String(entry.type).startsWith("gchat") ? "gchat" : "slack";
+      expect(() => assertMentionList([entry], dest), JSON.stringify(entry)).toThrow(
+        ValidationError,
+      );
+    }
+    // An unknown kind is refused whatever the destination.
+    expect(() => assertMentionList([{ id: "x", type: "admin", label: "x" }], "email")).toThrow(
+      ValidationError,
+    );
   });
 });
 

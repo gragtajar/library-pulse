@@ -1,9 +1,11 @@
 // @ts-check
 /**
  * Parity pin: the composer paints a token pill over exactly the text the
- * backend will turn into a Slack mention. The UI's `mentionSegments` (inline
- * in figma-plugin/ui.html) re-implements `composeCustomNote`'s rule — longest
- * label first, every non-overlapping "@label" — so the two must never drift.
+ * backend will turn into a Slack or Google Chat mention or a Slack channel
+ * link. The UI's `mentionSegments` (inline in figma-plugin/ui.html)
+ * re-implements lib/custom-note.js's rule — longest label first, every
+ * non-overlapping "@label" (or "#label" for a channel) — so the two must
+ * never drift.
  * This test runs the UI function itself (extracted from ui.html) and checks
  * that rendering its segments reproduces `composeCustomNote` byte for byte.
  */
@@ -14,6 +16,8 @@ import { runInNewContext } from "node:vm";
 import { describe, it, expect } from "vitest";
 import { composeCustomNote } from "../backend/lib/slack-blocks.js";
 import { escapeSlack } from "../backend/lib/escape.js";
+import { linkSegments } from "../backend/lib/links.js";
+import { composeChatNote, escapeChat } from "../backend/lib/gchat-message.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const UI = resolve(__dirname, "../figma-plugin/ui.html");
@@ -36,7 +40,7 @@ function extractFunction(html, name) {
   throw new Error(`Unbalanced braces while extracting ${name}`);
 }
 
-/** @typedef {{ id: string, type: "user" | "usergroup", label: string }} Mention */
+/** @typedef {import("../backend/lib/custom-note.js").Mention} Mention */
 /** @typedef {{ start: number, end: number, mention: Mention | null }} Segment */
 
 /** @type {(text: string, mentions: Mention[]) => Segment[]} */
@@ -44,9 +48,18 @@ const mentionSegments = runInNewContext(
   `(${extractFunction(readFileSync(UI, "utf8"), "mentionSegments")})`,
 );
 
+/** @param {Mention} m */
+function slackToken(m) {
+  if (m.type === "usergroup") return `<!subteam^${m.id}>`;
+  if (m.type === "channel") return `<#${m.id}>`;
+  if (m.type === "special") return `<!${m.id}>`;
+  return `<@${m.id}>`;
+}
+
 /**
- * What the composer's tokens promise Slack will receive: plain segments
- * escaped, token segments swapped for the real mention syntax.
+ * What the composer's tokens promise Slack will receive: token segments
+ * swapped for the real mention syntax, plain segments escaped with their
+ * https:// addresses linked.
  *
  * @param {string} text
  * @param {Mention[]} mentions
@@ -54,8 +67,12 @@ const mentionSegments = runInNewContext(
 function renderAsTokensPromise(text, mentions) {
   return mentionSegments(text, mentions)
     .map((s) => {
-      if (!s.mention) return escapeSlack(text.slice(s.start, s.end));
-      return s.mention.type === "usergroup" ? `<!subteam^${s.mention.id}>` : `<@${s.mention.id}>`;
+      if (s.mention) return slackToken(s.mention);
+      return linkSegments(text.slice(s.start, s.end))
+        .map((p) =>
+          p.href ? `<${escapeSlack(p.href)}|${escapeSlack(p.text)}>` : escapeSlack(p.text),
+        )
+        .join("");
     })
     .join("");
 }
@@ -67,6 +84,11 @@ function renderAsTokensPromise(text, mentions) {
 /** @type {Mention} */ const RND = { id: "S0RND0001", type: "usergroup", label: "R&D" };
 /** @type {Mention} */ const AT_HOME = { id: "U0ATHOME1", type: "user", label: "PJ@home" };
 /** @type {Mention} */ const HOME = { id: "U0HOME001", type: "user", label: "home" };
+/** @type {Mention} */ const DS = { id: "C0DSCHAN01", type: "channel", label: "design" };
+/** @type {Mention} */ const DS_SYS = { id: "C0DSSYS001", type: "channel", label: "design-system" };
+/** @type {Mention} */ const HERE = { id: "here", type: "special", label: "here" };
+/** @type {Mention} */ const CHANNEL = { id: "channel", type: "special", label: "channel" };
+/** @type {Mention} */ const DESIGN_USER = { id: "U0DESIGN1", type: "user", label: "design" };
 
 /** @type {Array<[string, string, Mention[]]>} */
 const CASES = [
@@ -79,11 +101,42 @@ const CASES = [
   ["unpicked @text stays plain", "typed @Aisha but never picked", [PJ]],
   ["substring semantics match the backend", "@PJX is someone else", [PJ]],
   ["no mentions", "just a plain note", []],
+  ["#channel and @here", "@here see #design", [HERE, DS]],
+  ["#label and @label are different texts", "#design vs @design", [DS, DESIGN_USER]],
+  ["longest channel name first", "#design-system and #design", [DS, DS_SYS]],
+  ["@channel the mention vs #channel text", "@channel in #channel", [CHANNEL]],
+  ["typed #name and @here stay plain", "#design @here @everyone", []],
+  ["links between mentions", "@PJ: https://x.example/a?b=1&c=2. Done", [PJ]],
+  ["a mention inside an address splits it", "https://x.example/#design", [DS]],
+  ["http:// stays plain", "http://x.example and www.y.example", []],
+];
+
+/** @type {Mention} */ const ASHA = { id: "users/111", type: "gchat_user", label: "Asha Rao" };
+/** @type {Mention} */ const ALL = { id: "users/all", type: "gchat_all", label: "all" };
+
+/** @type {Array<[string, string, Mention[]]>} */
+const CHAT_CASES = [
+  ["person and @all", "Hi @Asha Rao and @all", [ASHA, ALL]],
+  ["typed @all stays plain", "Hi @all <users/all>", [ASHA]],
+  ["links", "@Asha Rao: https://x.example/a", [ASHA]],
 ];
 
 describe("composer tokens ↔ composeCustomNote parity", () => {
   it.each(CASES)("%s", (_name, text, mentions) => {
     expect(renderAsTokensPromise(text, mentions)).toBe(composeCustomNote(text, mentions));
+  });
+
+  it.each(CHAT_CASES)("Google Chat: %s", (_name, text, mentions) => {
+    const promised = mentionSegments(text, mentions)
+      .map((s) => {
+        if (s.mention) return `<${s.mention.id}>`;
+        return linkSegments(text.slice(s.start, s.end))
+          .map((p) => (p.href ? `<${p.href}|${escapeChat(p.text)}>` : escapeChat(p.text)))
+          .join("");
+      })
+      .join("");
+    // Every picked person is in the space here, so each token is a mention.
+    expect(promised).toBe(composeChatNote(text, mentions, new Set(["users/111"])));
   });
 
   it("segments tile the whole text with no gaps or overlaps", () => {

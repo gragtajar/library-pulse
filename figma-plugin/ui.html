@@ -1422,7 +1422,8 @@
               </div>
 
               <!-- Custom message (optional, org-shared). On Slack it is an
-                   @-mention composer; on email it is a plain note. -->
+                   @-mention and #-channel composer, on Google Chat an
+                   @-mention one; on email it is a plain note. -->
               <div
                 class="input-group"
                 id="note-group"
@@ -1440,7 +1441,7 @@
                     id="custom-message"
                     rows="3"
                     maxlength="500"
-                    placeholder="Posted with every notification. Type @ and pick from the list to mention people or groups."
+                    placeholder="Posted with every notification. Type @ to mention people or groups, # to link a channel."
                   ></textarea>
                   <div class="channel-dropdown" id="mention-dropdown" style="display: none"></div>
                 </div>
@@ -1657,7 +1658,7 @@
           range: "(1–3)",
           desc: "Choose where publish notifications get posted.",
           notePlaceholder:
-            "Posted with every notification. Type @ and pick from the list to mention people or groups.",
+            "Posted with every notification. Type @ to mention people or groups, # to link a channel.",
         },
         email: {
           name: "Add email addresses",
@@ -1669,7 +1670,8 @@
           name: "Add Google Chat spaces",
           range: "(1–3)",
           desc: "Choose the spaces where publish updates get posted.",
-          notePlaceholder: "Posted with every update.",
+          notePlaceholder:
+            "Posted with every update. Type @ to mention people in your spaces, or @all.",
         },
       };
 
@@ -1772,6 +1774,7 @@
         mentionDirError: null,
         mentionDirForKey: null,
         mentionDirTruncated: false,
+        mentionDirChat: null, // Google Chat: { spacesPending, spacesFailed, unsaved }
         channelsTruncated: false,
       };
 
@@ -3021,6 +3024,7 @@
         } finally {
           app.channelsLoading = false;
           renderDropdown();
+          renderMentionDropdown(); // the custom message's # list uses the same channels
         }
       }
 
@@ -3180,16 +3184,76 @@
         }
       }
 
-      // ── Custom message @-mention composer ──
+      // ── Custom message composer: @mentions, #channels ──
       //
-      // The textarea holds plain text with human-readable "@Label" mentions.
-      // Picking from the dropdown records { id, type, label } in
-      // app.customMentions; the backend swaps "@Label" for the real Slack
-      // token at delivery. Free-typed @text that was never picked stays plain
-      // text (and can never ping — the backend escapes it).
+      // The textarea holds plain text with human-readable "@Label" mentions
+      // and (Slack) "#channel" links. Picking from the dropdown records
+      // { id, type, label } in app.customMentions; the backend swaps the text
+      // for the real Slack or Google Chat token at delivery. Typed @text or
+      // #text that was never picked stays plain text (and can never ping —
+      // the backend escapes it). Email notes have no mentions.
+      //
+      // The mention kinds each destination has (backend/lib/custom-note.js).
+      const MENTION_TYPES = {
+        slack: ["user", "usergroup", "channel", "special"],
+        gchat: ["gchat_user", "gchat_all"],
+        email: [],
+      };
+      // Slack's whole-channel mentions and Google Chat's @all, offered at the
+      // top of the @ list.
+      const SLACK_SPECIAL = [
+        {
+          id: "here",
+          type: "special",
+          label: "here",
+          display: "here — active members of the channel",
+        },
+        {
+          id: "channel",
+          type: "special",
+          label: "channel",
+          display: "channel — everyone in the channel",
+        },
+      ];
+      const CHAT_ALL = {
+        id: "users/all",
+        type: "gchat_all",
+        label: "all",
+        display: "all — everyone in the space",
+      };
+
+      function destinationHasMentions() {
+        return app.destination === "slack" || app.destination === "gchat";
+      }
+
+      // The picked mentions that can be sent to the current destination.
+      function destinationMentions() {
+        const types = MENTION_TYPES[app.destination] || [];
+        return app.customMentions.filter((m) => types.includes(m.type));
+      }
+
+      // Where the Google Chat @ list comes from: a saved Google Chat setup.
+      function chatMembersQuery() {
+        if (!app.configId || app.currentConfig?.destination !== "gchat") return null;
+        const saved = (app.currentConfig.gchat_spaces || []).map((sp) => sp.name || sp).join(",");
+        return {
+          key: `g:${app.fileKey}:${saved}`,
+          qs: `fileKey=${encodeURIComponent(app.fileKey)}`,
+        };
+      }
+
       async function loadMentionDir() {
-        if (app.destination !== "slack") return; // mentions are a Slack concept
-        const q = channelQuery();
+        if (!destinationHasMentions()) return;
+        const isChat = app.destination === "gchat";
+        const q = isChat ? chatMembersQuery() : channelQuery();
+        if (isChat && !q) {
+          // Not saved on Google Chat yet: only @all, and a hint.
+          app.mentionDir = { users: [], usergroups: [], chatMembers: [], kind: "gchat" };
+          app.mentionDirForKey = "g:unsaved";
+          app.mentionDirChat = { spacesPending: app.spaces.length, spacesFailed: 0, unsaved: true };
+          updateMentionHint();
+          return;
+        }
         if (!q || app.mentionDirLoading) return;
         if (app.mentionDir && app.mentionDirForKey === q.key) return;
 
@@ -3197,14 +3261,36 @@
         app.mentionDirError = null;
         app.mentionDirForKey = q.key;
         try {
-          const res = await api(`/api/slack/mentions?${q.qs}`);
-          const data = await readJson(res);
-          if (!res.ok) throw new Error(data.error || "mentions_load_failed");
-          app.mentionDir = {
-            users: Array.isArray(data.users) ? data.users : [],
-            usergroups: Array.isArray(data.usergroups) ? data.usergroups : [],
-          };
-          app.mentionDirTruncated = data.truncated === true;
+          let truncated = false;
+          if (isChat) {
+            const res = await api(`/api/gchat/members?${q.qs}`);
+            const data = await readJson(res);
+            if (!res.ok) throw new Error(data.error || "mentions_load_failed");
+            app.mentionDir = {
+              users: [],
+              usergroups: [],
+              chatMembers: Array.isArray(data.members) ? data.members : [],
+              kind: "gchat",
+            };
+            app.mentionDirChat = {
+              spacesPending: Number(data.spacesPending) || 0,
+              spacesFailed: Number(data.spacesFailed) || 0,
+              unsaved: false,
+            };
+            truncated = data.truncated === true;
+          } else {
+            const res = await api(`/api/slack/mentions?${q.qs}`);
+            const data = await readJson(res);
+            if (!res.ok) throw new Error(data.error || "mentions_load_failed");
+            app.mentionDir = {
+              users: Array.isArray(data.users) ? data.users : [],
+              usergroups: Array.isArray(data.usergroups) ? data.usergroups : [],
+              chatMembers: [],
+              kind: "slack",
+            };
+            truncated = data.truncated === true;
+          }
+          app.mentionDirTruncated = truncated;
         } catch (e) {
           app.mentionDir = null;
           app.mentionDirError = e && e.message ? e.message : "mentions_load_failed";
@@ -3219,8 +3305,32 @@
         const hint = document.getElementById("mention-hint");
         const reconnectBtn = document.getElementById("btn-mention-reconnect");
         if (!hint) return;
+        if (app.destination === "gchat") {
+          const chat = app.mentionDirChat;
+          let text =
+            "Highlighted @names will be notified — pick them from the list after typing @ " +
+            "(a person only in the spaces they're in). Addresses starting with https:// become links. " +
+            "Any editor of this file can change this note.";
+          let warn = false;
+          if (chat && (chat.unsaved || chat.spacesPending > 0)) {
+            text =
+              "People in your spaces appear in the @ list once the spaces are saved — until then, @all works. " +
+              "Addresses starting with https:// become links. Any editor of this file can change this note.";
+          } else if (chat && chat.spacesFailed > 0) {
+            text = "Couldn't list the people in every space. Try again in a moment — @all works.";
+            warn = true;
+          } else if (app.mentionDirError) {
+            text = "Couldn't list the people in your spaces. Try again in a moment — @all works.";
+            warn = true;
+          }
+          hint.textContent = text;
+          hint.style.color = warn ? "var(--lp-amber)" : "";
+          if (reconnectBtn) reconnectBtn.style.display = "none";
+          return;
+        }
         if (app.destination !== "slack") {
-          hint.textContent = "Any editor of this file can change this note.";
+          hint.textContent =
+            "Addresses starting with https:// become links. Any editor of this file can change this note.";
           hint.style.color = "";
           if (reconnectBtn) reconnectBtn.style.display = "none";
           return;
@@ -3237,18 +3347,19 @@
           if (reconnectBtn) reconnectBtn.style.display = "none";
         } else {
           hint.textContent =
-            "Highlighted @names will be notified — pick them from the list after typing @. " +
-            "Any editor of this file can change this note.";
+            "Highlighted @names will be notified and #channels linked — pick them from the list after typing @ or #. " +
+            "Addresses starting with https:// become links. Any editor of this file can change this note.";
           hint.style.color = "";
           if (reconnectBtn) reconnectBtn.style.display = "none";
         }
       }
 
       // Split the note into plain and mention segments with the SAME rule the
-      // backend applies at delivery (backend/lib/slack-blocks.js
-      // composeCustomNote): longest label first, then every non-overlapping
-      // occurrence of "@label", earlier (longer) claims winning. What renders
-      // as a token here is exactly what will ping — keep the two in sync.
+      // backend applies at delivery (backend/lib/custom-note.js
+      // noteSegments): longest label first, then every non-overlapping
+      // occurrence of the mention's text ("#label" for a Slack channel,
+      // "@label" otherwise), earlier (longer) claims winning. What renders as
+      // a token here is exactly what will ping or link — keep the two in sync.
       function mentionSegments(text, mentions) {
         const list = (Array.isArray(mentions) ? mentions : [])
           .filter((m) => m && typeof m.label === "string" && m.label)
@@ -3256,7 +3367,7 @@
           .sort((a, b) => b.label.length - a.label.length);
         let segments = [{ start: 0, end: text.length, mention: null }];
         for (const m of list) {
-          const needle = `@${m.label}`;
+          const needle = `${m.type === "channel" ? "#" : "@"}${m.label}`;
           const next = [];
           for (const seg of segments) {
             if (seg.mention) {
@@ -3286,9 +3397,9 @@
         if (!ta || !backdrop) return;
         const text = ta.value;
         const frag = document.createDocumentFragment();
-        // An email note is plain text: nothing in it pings, so nothing is
-        // painted as a token.
-        const mentions = app.destination !== "slack" ? [] : app.customMentions;
+        // Only mentions this destination can send are painted as tokens (an
+        // email note has none).
+        const mentions = destinationMentions();
         for (const seg of mentionSegments(text, mentions)) {
           const piece = text.slice(seg.start, seg.end);
           if (seg.mention) {
@@ -3326,13 +3437,13 @@
       // start. Modifier deletes (word/line) and IME composition stay native.
       function deleteMentionAtCaret(e) {
         if (e.key !== "Backspace" && e.key !== "Delete") return;
-        if (app.destination !== "slack") return; // plain note: no tokens to delete
+        if (!destinationHasMentions()) return; // plain note: no tokens to delete
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
         const ta = e.target;
         if (ta.selectionStart !== ta.selectionEnd) return;
         const caret = ta.selectionStart;
         const back = e.key === "Backspace";
-        const hit = mentionSegments(ta.value, app.customMentions).find(
+        const hit = mentionSegments(ta.value, destinationMentions()).find(
           (s) =>
             s.mention &&
             (back ? caret > s.start && caret <= s.end : caret >= s.start && caret < s.end),
@@ -3381,31 +3492,60 @@
         }
       }
 
-      // The "@query" being typed at the caret, or null. The @ must start a
-      // word (start of text or after whitespace); newlines end a query.
+      // The "@query" (or, in Slack, "#query") being typed at the caret, or
+      // null. The @ or # must start a word (start of text or after
+      // whitespace); newlines end a query.
       function activeMentionQuery() {
         const ta = document.getElementById("custom-message");
         if (!ta) return null;
         const upToCaret = ta.value.slice(0, ta.selectionStart);
-        const at = upToCaret.lastIndexOf("@");
+        const at =
+          app.destination === "slack"
+            ? Math.max(upToCaret.lastIndexOf("@"), upToCaret.lastIndexOf("#"))
+            : upToCaret.lastIndexOf("@");
         if (at === -1) return null;
         if (at > 0 && !/\s/.test(upToCaret[at - 1])) return null;
         const query = upToCaret.slice(at + 1);
         if (query.length > 40 || query.includes("\n")) return null;
-        return { at, query };
+        return { at, query, trigger: upToCaret[at] };
       }
 
-      function matchMentions(query) {
-        if (!app.mentionDir) return [];
-        const q = query.toLowerCase();
-        const groups = app.mentionDir.usergroups
+      // What the dropdown offers for the query being typed.
+      function matchMentions(pos) {
+        const q = pos.query.toLowerCase();
+        if (pos.trigger === "#") {
+          return app.allChannels
+            .filter(
+              (c) => c && typeof c.name === "string" && (!q || c.name.toLowerCase().includes(q)),
+            )
+            .slice(0, 8)
+            .map((c) => ({
+              id: c.id,
+              type: "channel",
+              label: c.name,
+              display: c.name,
+              isPrivate: c.is_private === true,
+            }));
+        }
+        const dir =
+          app.mentionDir && app.mentionDir.kind === app.destination ? app.mentionDir : null;
+        if (app.destination === "gchat") {
+          const people = ((dir && dir.chatMembers) || [])
+            .filter((p) => !q || p.name.toLowerCase().includes(q))
+            .map((p) => ({ id: p.id, type: "gchat_user", label: p.name, display: p.name }));
+          const all = !q || "all".startsWith(q) ? [CHAT_ALL] : [];
+          return all.concat(people).slice(0, 8);
+        }
+        const special = SLACK_SPECIAL.filter((m) => !q || m.label.startsWith(q));
+        if (!dir) return special;
+        const groups = dir.usergroups
           .filter(
             (g) => !q || g.handle.toLowerCase().includes(q) || g.name.toLowerCase().includes(q),
           )
           .map((g) => ({ id: g.id, type: "usergroup", label: g.handle, display: g.name }));
         // Match the DISPLAY name or the REAL name — someone whose display name
         // is "PJ" must still be findable by typing "Piyush Jain".
-        const users = app.mentionDir.users
+        const users = dir.users
           .filter(
             (u) =>
               !q ||
@@ -3418,7 +3558,7 @@
             label: u.name,
             display: u.real_name ? `${u.name} — ${u.real_name}` : u.name,
           }));
-        return groups.concat(users).slice(0, 8);
+        return special.concat(groups, users).slice(0, 8);
       }
 
       function hideMentionDropdown() {
@@ -3429,16 +3569,20 @@
       function renderMentionDropdown() {
         const dd = document.getElementById("mention-dropdown");
         if (!dd) return;
+        const ta = document.getElementById("custom-message");
+        if (!ta || document.activeElement !== ta) return hideMentionDropdown();
         const pos = activeMentionQuery();
-        if (!pos || app.mentionDirError) return hideMentionDropdown();
+        if (!pos) return hideMentionDropdown();
+        const channels = pos.trigger === "#";
 
         dd.replaceChildren();
-        if (app.mentionDirLoading) {
+        if (channels ? app.channelsLoading : app.mentionDirLoading) {
           dd.style.display = "block";
-          return dd.appendChild(emptyRow("Loading directory…"));
+          return dd.appendChild(emptyRow(channels ? "Loading channels…" : "Loading directory…"));
         }
 
-        const matches = matchMentions(pos.query);
+        // A directory that didn't load still leaves @here, @channel or @all.
+        const matches = matchMentions(pos);
         // A non-empty query with zero matches means the user is past a mention
         // (or typing plain text) — get out of the way instead of showing noise.
         if (matches.length === 0) return hideMentionDropdown();
@@ -3450,7 +3594,10 @@
           const icon = document.createElement("span");
           icon.className = "ch-icon";
           if (m.type === "usergroup") icon.innerHTML = ICON_USERS;
-          else icon.textContent = "@";
+          else if (m.type === "channel") {
+            if (m.isPrivate) icon.innerHTML = ICON_LOCK;
+            else icon.textContent = "#";
+          } else icon.textContent = "@";
           const name = document.createElement("span");
           name.className = "ch-name";
           name.textContent = m.type === "usergroup" ? `${m.label} — ${m.display}` : m.display;
@@ -3467,12 +3614,12 @@
         const ta = document.getElementById("custom-message");
         const pos = activeMentionQuery();
         if (!ta || !pos) return;
-        if (!app.customMentions.some((x) => x.id === m.id) && app.customMentions.length >= 20) {
+        if (!app.customMentions.some((x) => x.id === m.id) && destinationMentions().length >= 20) {
           notify("Maximum 20 mentions per note", true);
           return;
         }
         const end = ta.selectionStart;
-        const inserted = `@${m.label} `;
+        const inserted = `${m.type === "channel" ? "#" : "@"}${m.label} `;
         const maxLen = ta.maxLength > 0 ? ta.maxLength : 500;
         if (ta.value.length - (end - pos.at) + inserted.length > maxLen) {
           notify(`Not enough room left in the ${maxLen}-character note for this mention`, true);
@@ -3494,18 +3641,21 @@
         renderComposerHighlights();
       }
 
-      // Keep only mentions whose "@label" still appears in the text — labels
-      // the user edited away are dropped so stale ids never reach the backend.
+      // Keep only this destination's mentions whose text ("@label", or
+      // "#label" for a channel) still appears in the note — ones the user
+      // edited away are dropped so stale ids never reach the backend.
       function pruneMentions(text) {
-        return app.customMentions
-          .filter((m) => text.includes(`@${m.label}`))
+        return destinationMentions()
+          .filter((m) => text.includes(`${m.type === "channel" ? "#" : "@"}${m.label}`))
           .map((m) => ({ id: m.id, type: m.type, label: m.label }));
       }
 
       function onMentionInput() {
-        if (app.destination !== "slack") return hideMentionDropdown();
-        if (activeMentionQuery()) {
-          loadMentionDir();
+        if (!destinationHasMentions()) return hideMentionDropdown();
+        const pos = activeMentionQuery();
+        if (pos) {
+          if (pos.trigger === "#") loadChannels();
+          else loadMentionDir();
           renderMentionDropdown();
         } else {
           hideMentionDropdown();
@@ -3625,10 +3775,12 @@
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner"></span> Saving…';
 
-        // Optional team note: plain text + (Slack only) the picker-chosen
-        // mentions still present in it. The backend re-validates both.
+        // Optional team note: plain text + (Slack and Google Chat) the
+        // picker-chosen mentions still present in it. The backend
+        // re-validates both.
         const noteText = (document.getElementById("custom-message")?.value || "").trim();
-        const noteMentions = noteText && dest === "slack" ? pruneMentions(noteText) : [];
+        const noteMentions =
+          noteText && (dest === "slack" || dest === "gchat") ? pruneMentions(noteText) : [];
 
         const body = { fileKey: app.fileKey, destination: dest };
         if (!editing) {
@@ -3814,6 +3966,7 @@
             : "Edit channels";
 
         // Team note (org-shared, optional).
+        app.mentionDirChat = null;
         app.customMentions = Array.isArray(config.custom_mentions)
           ? config.custom_mentions.map((m) => ({ id: m.id, type: m.type, label: m.label }))
           : [];
@@ -4363,6 +4516,7 @@
           .join("\n");
         app.channels = (app.currentConfig?.channels || []).map(toChannelSelection);
         app.spaces = (app.currentConfig?.gchat_spaces || []).map(toSpaceSelection);
+        app.mentionDirChat = null;
         app.customMentions = Array.isArray(app.currentConfig?.custom_mentions)
           ? app.currentConfig.custom_mentions.map((m) => ({
               id: m.id,

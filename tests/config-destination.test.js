@@ -178,6 +178,7 @@ describe("planUpdate — switching destination", () => {
       email_timezone: null,
       delivery_status: "ok",
       last_delivery_error: null,
+      custom_mentions: [],
     });
     expect(plan.addedEmails).toEqual([]);
 
