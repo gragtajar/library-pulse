@@ -16,7 +16,10 @@
     "noImplicitOverride": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
-    "useDefineForClassFields": true
+    "useDefineForClassFields": true,
+    "paths": {
+      "sns-validator": ["./backend/types/sns-validator.d.ts"]
+    }
   },
   "include": [
     "backend/**/*.js",

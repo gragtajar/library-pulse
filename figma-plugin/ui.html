@@ -3828,7 +3828,7 @@
       }
 
       // Addresses on an email config, as stored: [{ email, status }] where
-      // status is "pending" | "confirmed" | "unsubscribed".
+      // status is "pending" | "confirmed" | "unsubscribed" | "bounced".
       function recipientsOf(config) {
         return Array.isArray(config?.email_recipients)
           ? config.email_recipients.filter((r) => r && typeof r.email === "string")
@@ -3847,6 +3847,8 @@
           confirmed: ["Confirmed", "badge badge-success"],
           unsubscribed: ["Unsubscribed", "badge badge-neutral"],
           pending: ["Pending", "badge badge-warning"],
+          // SES reported a permanent bounce; nothing more is sent to it.
+          bounced: ["Bounced", "badge badge-danger"],
         };
         for (const r of recipientsOf({ email_recipients: list })) {
           const li = document.createElement("li");
@@ -3860,6 +3862,10 @@
             label = "Email not sent";
             cls = "badge badge-danger";
             badge.title = describeSendFailure(r.confirmation_error);
+          }
+          if (r.status === "bounced") {
+            badge.title =
+              "Emails to this address bounce, so nothing more is sent to it. Check the address; to try again, remove it and add it back.";
           }
           badge.className = cls;
           badge.textContent = label;
@@ -4186,6 +4192,8 @@
             return "That address is already confirmed.";
           case "email_unsubscribed":
             return "That address unsubscribed. To send a new confirmation, remove it and add it again.";
+          case "email_bounced":
+            return "Emails to that address bounce. Check it; to try again, remove it and add it back.";
           case "not_email_config":
             return "This file doesn't send email updates.";
           default:

@@ -3,9 +3,10 @@
  * Pure helpers for the email destination's recipient list — the
  * `configurations.email_recipients` JSONB column (migration 006):
  *
- *   [{ email, status: "pending" | "confirmed" | "unsubscribed",
+ *   [{ email, status: "pending" | "confirmed" | "unsubscribed" | "bounced",
  *      added_at, confirmed_at,
- *      confirmation_sent_at?, confirmation_error?, timezone? }]
+ *      confirmation_sent_at?, confirmation_error?, timezone?,
+ *      bounced_at?, bounce_type? }]
  *
  * Double opt-in: an address is added as "pending", becomes "confirmed" only
  * when its owner clicks the confirmation link, and only confirmed addresses
@@ -26,9 +27,17 @@
  * Entries without one (confirmed before this was recorded, or a browser that
  * reported none) use the zone saved with the list. It is never sent to the
  * plugin (api/config.js strips it).
+ *
+ * "bounced" is set by Amazon SES's bounce events (lib/email-events.js) when a
+ * mail to the address bounced permanently: the address doesn't exist or SES
+ * suppresses it. Nothing more is sent to it. `bounced_at` and `bounce_type`
+ * (SES's bounceSubType, e.g. "NoEmail") say when and why. Like
+ * "unsubscribed" it survives re-saves; removing the address and adding it
+ * again starts over with a new confirmation. If its owner confirms after all
+ * (the link reached them), it becomes "confirmed" and the bounce is cleared.
  */
 
-/** @typedef {"pending" | "confirmed" | "unsubscribed"} RecipientStatus */
+/** @typedef {"pending" | "confirmed" | "unsubscribed" | "bounced"} RecipientStatus */
 /**
  * @typedef {Object} Recipient
  * @property {string} email
@@ -38,9 +47,11 @@
  * @property {string | null} [confirmation_sent_at]  when the last confirmation email went out
  * @property {string | null} [confirmation_error]    the send error of the last attempt, if it failed
  * @property {string} [timezone]                     the recipient's own zone, reported when they confirmed
+ * @property {string} [bounced_at]                   when SES reported a permanent bounce
+ * @property {string} [bounce_type]                  SES's bounceSubType for it
  */
 
-const STATUSES = new Set(["pending", "confirmed", "unsubscribed"]);
+const STATUSES = new Set(["pending", "confirmed", "unsubscribed", "bounced"]);
 
 /** The shape validators.js assertTimezone() accepts; the full check runs when it is stored. */
 const TIMEZONE_SHAPE = /^[A-Za-z0-9_+\-/]{1,64}$/;
@@ -74,6 +85,12 @@ export function normalizeRecipientList(raw) {
         : {}),
       ...(typeof e.timezone === "string" && TIMEZONE_SHAPE.test(e.timezone)
         ? { timezone: e.timezone }
+        : {}),
+      ...(status === "bounced" && typeof e.bounced_at === "string"
+        ? { bounced_at: e.bounced_at }
+        : {}),
+      ...(status === "bounced" && typeof e.bounce_type === "string" && e.bounce_type
+        ? { bounce_type: e.bounce_type.slice(0, 60) }
         : {}),
     });
   }
@@ -166,9 +183,38 @@ export function confirmedRecipients(list) {
  */
 export function setRecipientStatus(list, email, status, now = new Date().toISOString()) {
   if (!list.some((r) => r.email === email)) return null;
+  return list.map((r) => {
+    if (r.email !== email) return r;
+    const { bounced_at: _at, bounce_type: _type, ...rest } = r;
+    return {
+      ...rest,
+      status,
+      confirmed_at: status === "confirmed" ? (r.confirmed_at ?? now) : null,
+    };
+  });
+}
+
+/**
+ * Mark an address as permanently bounced. Keeps when it confirmed; nothing
+ * is sent to a bounced address (only "confirmed" ones get updates). Returns
+ * null when the address isn't on the list.
+ *
+ * @param {Recipient[]} list
+ * @param {string} email
+ * @param {string | null} bounceType  SES's bounceSubType
+ * @param {string} [now]
+ * @returns {Recipient[] | null}
+ */
+export function markRecipientBounced(list, email, bounceType, now = new Date().toISOString()) {
+  if (!list.some((r) => r.email === email)) return null;
   return list.map((r) =>
     r.email === email
-      ? { ...r, status, confirmed_at: status === "confirmed" ? (r.confirmed_at ?? now) : null }
+      ? {
+          ...r,
+          status: /** @type {RecipientStatus} */ ("bounced"),
+          bounced_at: now,
+          ...(bounceType ? { bounce_type: bounceType.slice(0, 60) } : {}),
+        }
       : r,
   );
 }

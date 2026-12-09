@@ -2,7 +2,7 @@
 /**
  * A small in-memory stand-in for the slice of the Supabase query builder the
  * backend uses: `from().select/insert/update/upsert/delete` with
- * `eq / in / not / is / gt / gte / lt / order / limit`, awaited directly or finished with
+ * `eq / in / not / is / gt / gte / lt / contains / order / limit`, awaited directly or finished with
  * `single()` / `maybeSingle()`. Rows live in plain arrays so a test can seed
  * them and assert on them afterwards.
  *
@@ -139,6 +139,25 @@ class FakeQuery {
    */
   gt(column, value) {
     this.filters.push((r) => String(r[column]) > value);
+    return this;
+  }
+
+  /**
+   * PostgREST's `cs` (jsonb @>) for the form the backend uses: a JSON string
+   * of an array of objects; every object must match some element's keys.
+   *
+   * @param {string} column
+   * @param {string} value
+   */
+  contains(column, value) {
+    const wanted = JSON.parse(value);
+    this.filters.push((r) => {
+      const have = r[column];
+      if (!Array.isArray(have) || !Array.isArray(wanted)) return false;
+      return wanted.every((w) =>
+        have.some((h) => h && Object.entries(w).every(([k, v]) => h[k] === v)),
+      );
+    });
     return this;
   }
 

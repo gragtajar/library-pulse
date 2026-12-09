@@ -5,6 +5,8 @@
  *   action=confirm      the double-opt-in link in a confirmation email
  *   action=unsubscribe  the unsubscribe link (and one-click target) in every
  *                       notification
+ *   action=events       Amazon SNS posting SES bounce and complaint events
+ *                       (lib/email-events.js); not a link in any email
  *
  * One function for both: every file under `api/` is its own Vercel Function,
  * and the Hobby plan caps them per deployment (lib/dispatch.js, which the
@@ -15,6 +17,7 @@
 import { applyCors, withErrorHandling } from "../lib/http.js";
 import { renderEmailPage } from "../lib/email-pages.js";
 import { confirmAddress, unsubscribeAddress } from "../lib/email-links.js";
+import { receiveEmailEvent } from "../lib/email-events.js";
 
 export default withErrorHandling(
   /**
@@ -31,6 +34,7 @@ export default withErrorHandling(
     const action = typeof raw === "string" ? raw : Array.isArray(raw) ? raw[0] : "";
     if (action === "confirm") return confirmAddress(req, res);
     if (action === "unsubscribe") return unsubscribeAddress(req, res);
+    if (action === "events") return receiveEmailEvent(req, res);
 
     return renderEmailPage(res, {
       tone: "error",

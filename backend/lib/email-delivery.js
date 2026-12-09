@@ -225,7 +225,15 @@ async function sendLogged(mail, config, eventType, eventKey) {
   /** @type {EmailSendError | null} */
   let failure = null;
   try {
-    await sendEmail(mail);
+    // Tags let SES's bounce and complaint events name the setup they belong
+    // to (lib/email-events.js); they go out only with a configuration set.
+    await sendEmail({
+      ...mail,
+      tags: {
+        config_id: String(config.id),
+        kind: eventType === CONFIRM_EVENT ? "confirm" : "publish",
+      },
+    });
   } catch (err) {
     failure = err instanceof EmailSendError ? err : new EmailSendError("unknown", err);
   }
