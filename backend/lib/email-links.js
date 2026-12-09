@@ -19,11 +19,22 @@ import supabase from "./supabase.js";
 import { logger } from "./logger.js";
 import { verifyEmailToken } from "./email-tokens.js";
 import { renderEmailPage } from "./email-pages.js";
-import { maskEmail, normalizeRecipientList, setRecipientStatus } from "./email-recipients.js";
+import {
+  maskEmail,
+  normalizeRecipientList,
+  setRecipientStatus,
+  setRecipientTimezone,
+} from "./email-recipients.js";
+import { assertTimezone } from "./validators.js";
 
 /**
  * Double opt-in: the link in a confirmation email. POST marks the address
  * confirmed (idempotent). Confirm links expire after 7 days.
+ *
+ * The page's form also carries the time zone the recipient's browser reports
+ * (`tz`, lib/email-pages.js); a valid one is stored on their entry, so their
+ * emails show publish times in their own zone. A missing or invalid one
+ * changes nothing: they get the zone saved with the list, as before.
  *
  * @param {import("./types.js").VercelRequest} req
  * @param {import("./types.js").VercelResponse} res
@@ -96,11 +107,14 @@ export async function confirmAddress(req, res) {
       form: {
         action: `/api/email?action=confirm&token=${encodeURIComponent(String(token))}`,
         buttonLabel: "Confirm address",
+        captureTimezone: true,
       },
     });
   }
 
-  const next = setRecipientStatus(list, claim.email, "confirmed");
+  const confirmed = setRecipientStatus(list, claim.email, "confirmed") ?? list;
+  const zone = reportedTimezone(req.body);
+  const next = zone ? (setRecipientTimezone(confirmed, claim.email, zone) ?? confirmed) : confirmed;
   const { error: upErr } = await supabase
     .from("configurations")
     .update({ email_recipients: next })
@@ -118,6 +132,7 @@ export async function confirmAddress(req, res) {
   logger.info("email_recipient_confirmed", {
     config_id: config.id,
     recipient: maskEmail(claim.email),
+    own_timezone: zone !== null,
   });
   return renderEmailPage(res, {
     tone: "success",
@@ -246,4 +261,25 @@ function single(v) {
   if (typeof v === "string") return v;
   if (Array.isArray(v)) return v[0];
   return undefined;
+}
+
+/**
+ * The time zone the confirmation form reported, if it is a real one; null
+ * otherwise. The body is form-encoded: Vercel parses it into an object, but a
+ * raw string is handled too.
+ *
+ * @param {unknown} body
+ * @returns {string | null}
+ */
+function reportedTimezone(body) {
+  /** @type {unknown} */
+  let raw = null;
+  if (typeof body === "string") raw = new URLSearchParams(body).get("tz");
+  else if (body && typeof body === "object") raw = /** @type {Record<string, unknown>} */ (body).tz;
+  if (typeof raw !== "string" || raw === "") return null;
+  try {
+    return assertTimezone(raw);
+  } catch {
+    return null;
+  }
 }

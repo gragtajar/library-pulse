@@ -1560,7 +1560,7 @@
             <ul class="recipient-list" id="dash-recipients"></ul>
           </div>
           <div class="dash-row" id="dash-timezone-row" style="display: none">
-            <span class="dash-label">Time zone</span>
+            <span class="dash-label" id="dash-timezone-label">Time zone</span>
             <span class="dash-value" id="dash-timezone"></span>
           </div>
           <div class="dash-row dash-row-stack" id="dash-note-row" style="display: none">
@@ -2152,9 +2152,9 @@
         document.getElementById("step-targets-desc").textContent = copy.desc;
         document.getElementById("custom-message").placeholder = copy.notePlaceholder;
         document.getElementById("email-tz-hint").textContent =
-          `Publish times in emails use your time zone (${currentTimezone()}).`;
+          `Emails show the publish time in each person's own time zone, recorded when they confirm; until then, in yours (${currentTimezone()}).`;
         document.getElementById("gchat-tz-hint").textContent =
-          `Publish times in Chat use your time zone (${currentTimezone()}).`;
+          `Publish times in Chat use your time zone (${currentTimezone()}), followed by UTC.`;
 
         updateMentionHint();
         renderComposerHighlights();
@@ -3787,6 +3787,10 @@
         document.getElementById("dash-recipients-row").style.display = isEmail ? "block" : "none";
         const zone = isEmail ? config.email_timezone : isGchat ? config.gchat_timezone : null;
         document.getElementById("dash-timezone-row").style.display = zone ? "flex" : "none";
+        // Email uses each person's own zone once they confirm; this one is the fallback.
+        document.getElementById("dash-timezone-label").textContent = isEmail
+          ? "Default time zone"
+          : "Time zone";
         if (isEmail) renderRecipients(config.email_recipients);
         setValue("dash-timezone", zone || "");
         document.getElementById("btn-edit-config").textContent = isEmail

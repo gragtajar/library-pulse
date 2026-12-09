@@ -146,7 +146,10 @@ async function recordAttempts(configId, attempts) {
  * @returns {Promise<{ sent: number, failed: number, skipped: number, total: number, errorCodes: string[] }>}
  */
 export async function sendPublishEmails({ config, payload, fileKey, eventKey, assets = null }) {
-  const recipients = confirmedRecipients(normalizeRecipientList(config.email_recipients));
+  const list = normalizeRecipientList(config.email_recipients);
+  const recipients = confirmedRecipients(list);
+  // Each recipient's own zone (reported when they confirmed), else the list's.
+  const zoneOf = new Map(list.map((r) => [r.email, r.timezone ?? null]));
   const total = recipients.length;
   if (total === 0) {
     logger.info("webhook_email_no_confirmed_recipients", { config_id: config.id });
@@ -189,7 +192,7 @@ export async function sendPublishEmails({ config, payload, fileKey, eventKey, as
         const unsubscribeUrl = `${publicUrl()}/api/email?action=unsubscribe&token=${encodeURIComponent(token)}`;
         const mail = buildPublishEmail(payload, fileKey, {
           note: config.custom_message ?? null,
-          timezone: config.email_timezone ?? null,
+          timezone: zoneOf.get(email) ?? config.email_timezone ?? null,
           recipient: email,
           unsubscribeUrl,
           assets,

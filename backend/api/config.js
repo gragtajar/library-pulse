@@ -55,7 +55,7 @@ import {
 import { assertFileAccess, getFigmaAccessToken } from "../lib/figma-access.js";
 import { planCreate, planUpdate } from "../lib/config-destination.js";
 import { sendConfirmations } from "../lib/email-delivery.js";
-import { normalizeRecipientList } from "../lib/email-recipients.js";
+import { normalizeRecipientList, recipientsForClient } from "../lib/email-recipients.js";
 import {
   ensureAppMemberships,
   membershipStates,
@@ -78,6 +78,11 @@ export default withErrorHandling(
   async function handler(req, res) {
     if (applyCors(req, res)) return;
 
+    // Every response passes through here, so a recipient's own time zone
+    // (kept for their emails) never reaches the plugin, whichever path sent it.
+    const send = res.json.bind(res);
+    /** @type {any} */ (res).json = (/** @type {unknown} */ body) => send(forClient(body));
+
     switch (req.method) {
       case "GET":
         return handleGet(req, res);
@@ -92,6 +97,28 @@ export default withErrorHandling(
     }
   },
 );
+
+/**
+ * A response body with the backend-only fields of its configs removed:
+ * `email_recipients` entries lose `timezone`, whether the config is the body
+ * itself (POST/PUT), `body.config` (GET, 409) or in `body.configurations`.
+ *
+ * @param {unknown} body
+ * @returns {unknown}
+ */
+function forClient(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  /** @param {any} cfg */
+  const clean = (cfg) =>
+    cfg && typeof cfg === "object" && Array.isArray(cfg.email_recipients)
+      ? { ...cfg, email_recipients: recipientsForClient(cfg.email_recipients) }
+      : cfg;
+  /** @type {any} */
+  const out = { ...clean(body) };
+  if (out.config) out.config = clean(out.config);
+  if (Array.isArray(out.configurations)) out.configurations = out.configurations.map(clean);
+  return out;
+}
 
 /**
  * @param {import("../lib/types.js").VercelRequest} req
