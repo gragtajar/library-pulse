@@ -191,10 +191,11 @@ describe("renewal", () => {
     const res = fakeRes();
     expect(() => requireSession({ headers: {} }, res)).toThrow(AuthError);
     expect(() => requireSession(bearer("x.y"), res)).toThrow(AuthError);
-    const forged = signRaw({ uid: "42", exp: Math.floor(Date.now() / 1000) + DAY }).replace(
-      /.$/,
-      "A",
-    );
+    // A different last character, always: replacing it with a fixed "A"
+    // was no forgery whenever the signature already ended in "A".
+    const real = signRaw({ uid: "42", exp: Math.floor(Date.now() / 1000) + DAY });
+    const forged = real.slice(0, -1) + (real.endsWith("A") ? "B" : "A");
+    expect(forged).not.toBe(real);
     expect(() => requireSession(bearer(forged), res)).toThrow(AuthError);
     expect(res.headers).toEqual({});
   });
