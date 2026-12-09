@@ -350,6 +350,56 @@ function fmtEntries(entries, hidden) {
 }
 
 /**
+ * The test message the dashboard's "Send test update" posts: it says it is a
+ * test and that Library Pulse is connected, names the file, and links to it.
+ * The file name is shown as plain text (header) or escaped (mrkdwn), like in
+ * an update; nothing in it pings anyone.
+ *
+ * @param {string | null | undefined} fileName
+ * @param {string} fileKey
+ */
+export function buildTestSlackBlocks(fileName, fileKey) {
+  const name = String(fileName || "Untitled").slice(0, 100);
+  const figmaLink = `https://www.figma.com/file/${encodeURIComponent(fileKey)}`;
+  return [
+    {
+      type: "header",
+      text: {
+        type: "plain_text",
+        text: "✅ Test message: Library Pulse is connected",
+        emoji: true,
+      },
+    },
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `This is a test message. Library Pulse is successfully connected: an update will be posted in this channel each time the Figma library *${escapeSlack(name)}* is published.`,
+        verbatim: true,
+      },
+    },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `An editor of the file sent this test from the Library Pulse plugin. · <${figmaLink}|Open in Figma>`,
+        },
+      ],
+    },
+  ];
+}
+
+/**
+ * The notification text of the test message.
+ *
+ * @param {string | null | undefined} fileName
+ */
+export function testFallbackText(fileName) {
+  return `✅ Test message: Library Pulse is connected to ${String(fileName || "Untitled").slice(0, 100)}`;
+}
+
+/**
  * Plain-text fallback (Slack notifications/unfurls require a `text` field).
  *
  * @param {Record<string, any>} payload

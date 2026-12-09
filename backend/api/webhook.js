@@ -32,7 +32,7 @@ import { buildSlackBlocks, fallbackText } from "../lib/slack-blocks.js";
 import { deriveEventKey, hasSentDelivery } from "../lib/idempotency.js";
 import { fetchWithTimeout, withErrorHandling } from "../lib/http.js";
 import { logger } from "../lib/logger.js";
-import { deliveryStatusFor } from "../lib/delivery-status.js";
+import { updateDeliveryStatus } from "../lib/delivery-status-store.js";
 import { sendPublishEmails } from "../lib/email-delivery.js";
 import { sendPublishChats } from "../lib/gchat-delivery.js";
 import { rememberVercelOidcToken } from "../lib/google-app-auth.js";
@@ -383,29 +383,6 @@ async function deliverToConfigs(configs, payload, fileKey, eventKey, ownerFigmaU
   }
 
   return allResults;
-}
-
-/**
- * Update a config's delivery_status after a fan-out. Slack auth errors →
- * 'slack_revoked'; other failures → 'send_failing'; all-good → 'ok'. Writes only
- * on change, and never clears a 'figma_revoked' or 'google_revoked' flag on a
- * healthy send (those are set by token failures, a different axis).
- *
- * @param {{ id: string, delivery_status?: string }} config
- * @param {string[]} errorCodes
- * @param {number} failed
- */
-async function updateDeliveryStatus(config, errorCodes, failed) {
-  const { status, lastError } = deliveryStatusFor(errorCodes, failed);
-  const current = config.delivery_status ?? "ok";
-  if (current === status) return;
-  if (status === "ok" && (current === "figma_revoked" || current === "google_revoked")) return;
-
-  const { error } = await supabase
-    .from("configurations")
-    .update({ delivery_status: status, last_delivery_error: lastError })
-    .eq("id", config.id);
-  if (error) logger.warn("delivery_status_update_failed", { config_id: config.id, err: error });
 }
 
 /**

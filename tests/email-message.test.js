@@ -1,6 +1,11 @@
 // @ts-check
 import { describe, it, expect } from "vitest";
-import { buildConfirmEmail, buildPublishEmail, formatWhen } from "../backend/lib/email-message.js";
+import {
+  buildConfirmEmail,
+  buildPublishEmail,
+  buildTestEmail,
+  formatWhen,
+} from "../backend/lib/email-message.js";
 
 const OPTS = {
   recipient: "ana@example.com",
@@ -221,5 +226,35 @@ describe("buildConfirmEmail", () => {
       "Confirm: https://library-pulse.vercel.app/api/email?action=confirm&token=abc.def",
     );
     expect(m.text).toContain("expires in 7 days");
+  });
+});
+
+describe("buildTestEmail", () => {
+  const m = buildTestEmail({
+    fileName: "DS <Core>",
+    fileKey: "abcDEF123456",
+    recipient: "ana@example.com",
+    unsubscribeUrl: OPTS.unsubscribeUrl,
+  });
+
+  it("says it is a test and that Library Pulse is connected, in both parts", () => {
+    expect(m.subject).toBe("Test message: Library Pulse is connected to DS <Core>");
+    expect(m.text).toContain(
+      "This is a test message. Library Pulse is successfully connected: you'll get an email each time the Figma library “DS <Core>” is published.",
+    );
+    expect(m.html).toContain("Test message</div>");
+    expect(m.html).toContain("Library Pulse is connected</div>");
+    expect(m.html).toContain("This is a test message. Library Pulse is successfully connected");
+  });
+
+  it("escapes the file name and carries the file link and the unsubscribe link", () => {
+    expect(m.html).not.toContain("<Core>");
+    expect(m.html).toContain("DS &lt;Core&gt;");
+    expect(m.html).toContain('href="https://www.figma.com/file/abcDEF123456"');
+    expect(m.html).toContain(
+      'href="https://library-pulse.vercel.app/api/email?action=unsubscribe&amp;token=abc.def"',
+    );
+    expect(m.text).toContain(`Unsubscribe: ${OPTS.unsubscribeUrl}`);
+    expect(m.text).toContain("ana@example.com is on the notification list");
   });
 });

@@ -143,3 +143,32 @@ export async function hasSentEmailDelivery(eventKey, configId, recipient) {
     .maybeSingle();
   return !!data;
 }
+
+/**
+ * `notification_log.event_type` of the dashboard's "Send test update". Its
+ * rows carry their own `event_key` (`test:<uuid>`, one per press), so they
+ * can never satisfy a publish's dedupe check above, and they don't count
+ * toward the daily cap on publish emails.
+ */
+export const TEST_UPDATE_EVENT = "TEST_UPDATE";
+
+/**
+ * How many test updates were delivered for a config since `sinceIso`: one per
+ * press that reached at least one target (a press that failed everywhere
+ * reached no one, so it doesn't count). Null when the count couldn't be read.
+ *
+ * @param {string} configId
+ * @param {string} sinceIso
+ * @returns {Promise<number | null>}
+ */
+export async function countTestUpdatesSince(configId, sinceIso) {
+  const { data, error } = await supabase
+    .from("notification_log")
+    .select("event_key")
+    .eq("event_type", TEST_UPDATE_EVENT)
+    .eq("configuration_id", configId)
+    .eq("status", "sent")
+    .gte("created_at", sinceIso);
+  if (error || !Array.isArray(data)) return null;
+  return new Set(data.map((r) => r.event_key)).size;
+}

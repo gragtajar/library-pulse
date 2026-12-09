@@ -1,6 +1,11 @@
 // @ts-check
 import { describe, it, expect } from "vitest";
-import { buildSlackBlocks, fallbackText } from "../backend/lib/slack-blocks.js";
+import {
+  buildSlackBlocks,
+  buildTestSlackBlocks,
+  fallbackText,
+  testFallbackText,
+} from "../backend/lib/slack-blocks.js";
 
 function findText(blocks, predicate) {
   for (const b of blocks) {
@@ -137,5 +142,37 @@ describe("slack-blocks", () => {
     );
     const ctx = blocks.find((b) => b.type === "context");
     expect(ctx.elements[0].text).toContain("weird%20key%2Fpath");
+  });
+});
+
+describe("the test message", () => {
+  it("says it is a test and that Library Pulse is connected, and links the file", () => {
+    const blocks = buildTestSlackBlocks("DS Core", "abc DEF");
+    expect(blocks[0]).toEqual({
+      type: "header",
+      text: {
+        type: "plain_text",
+        text: "✅ Test message: Library Pulse is connected",
+        emoji: true,
+      },
+    });
+    expect(blocks[1].text).toEqual({
+      type: "mrkdwn",
+      text: "This is a test message. Library Pulse is successfully connected: an update will be posted in this channel each time the Figma library *DS Core* is published.",
+      verbatim: true,
+    });
+    expect(blocks[2].elements[0].text).toContain(
+      "<https://www.figma.com/file/abc%20DEF|Open in Figma>",
+    );
+    expect(testFallbackText("DS Core")).toBe(
+      "✅ Test message: Library Pulse is connected to DS Core",
+    );
+  });
+
+  it("escapes the file name, so it can't ping or link", () => {
+    const blocks = buildTestSlackBlocks("<!channel> & co", "k");
+    expect(blocks[1].text.text).toContain("*&lt;!channel&gt; &amp; co*");
+    expect(JSON.stringify(blocks)).not.toContain("<!channel>");
+    expect(testFallbackText(null)).toBe("✅ Test message: Library Pulse is connected to Untitled");
   });
 });

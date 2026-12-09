@@ -15,6 +15,12 @@
  *   PUT    { id|fileKey, resendConfirmation: "<address>" }
  *                      → send one pending address its confirmation again (the
  *                        dashboard's "Resend"); same per-address daily limit.
+ *   PUT    { id|fileKey, sendTestUpdate: true }
+ *                      → the dashboard's "Send test update": a test message to
+ *                        the file's channels, spaces or confirmed addresses
+ *                        (lib/test-update.js); `testUpdate` in the response
+ *                        counts what was sent. Nothing about the config changes
+ *                        except, like after an update, its delivery status.
  *
  * A config targets ONE destination (lib/config-destination.js plans the
  * columns). Newly added email addresses are sent a confirmation and stay
@@ -63,6 +69,8 @@ import {
   spacesNeedingApp,
 } from "../lib/gchat-delivery.js";
 import { getInstallation } from "../lib/google-installations.js";
+import { rememberVercelOidcToken } from "../lib/google-app-auth.js";
+import { sendTestUpdate } from "../lib/test-update.js";
 
 const PG_UNIQUE_VIOLATION = "23505";
 // Only ever expose non-secret columns to the client. `bot_token_enc` is never
@@ -309,6 +317,12 @@ async function handlePut(req, res) {
     return resendConfirmation(res, row, body.resendConfirmation, callerId);
   }
 
+  // "Send test update" on the dashboard: nothing about the config changes.
+  if (body.sendTestUpdate !== undefined) {
+    if (body.sendTestUpdate !== true) throw new ValidationError("Invalid sendTestUpdate");
+    return testUpdate(req, res, row, callerId);
+  }
+
   // Destination columns: channels / workspace, or email recipients / timezone,
   // including a switch from one destination to the other.
   const plan = planUpdate(body, row);
@@ -456,6 +470,56 @@ async function resendConfirmation(res, row, emailRaw, callerId) {
     ...(recipients ? { email_recipients: recipients } : {}),
     isOwner: row.created_by === callerId,
     emailConfirmations,
+  });
+}
+
+/**
+ * The dashboard's "Send test update" (lib/test-update.js). Re-reads the
+ * config with its Slack bot token for the send (the token never reaches the
+ * response), then answers with the config as it now is, since the send may
+ * have changed its delivery status or a space's membership, plus the counts.
+ *
+ * @param {import("../lib/types.js").VercelRequest} req
+ * @param {import("../lib/types.js").VercelResponse} res
+ * @param {any} row  the config, as located
+ * @param {string} callerId
+ */
+async function testUpdate(req, res, row, callerId) {
+  // Google Chat posts authenticate as the app with Vercel's OIDC token, which
+  // arrives on this request (lib/google-app-auth.js).
+  rememberVercelOidcToken(req.headers);
+
+  const { data: config, error } = await supabase
+    .from("configurations")
+    .select("*, slack_installations(bot_token_enc)")
+    .eq("id", row.id)
+    .maybeSingle();
+  if (error || !config) {
+    logger.error("config_fetch_failed", { err: error });
+    throw new UpstreamError("config_fetch_failed");
+  }
+
+  const result = await sendTestUpdate(config);
+
+  const { data, error: fetchErr } = await supabase
+    .from("configurations")
+    .select(CONFIG_SELECT)
+    .eq("id", row.id)
+    .single();
+  if (fetchErr || !data) {
+    logger.error("config_fetch_failed", { err: fetchErr });
+    throw new UpstreamError("config_fetch_failed");
+  }
+  return res.status(200).json({
+    ...(await withChatMemberships(data)),
+    isOwner: row.created_by === callerId,
+    testUpdate: {
+      sent: result.sent,
+      failed: result.failed,
+      skipped: result.skipped,
+      total: result.total,
+      errors: [...new Set(result.errorCodes)],
+    },
   });
 }
 

@@ -18,11 +18,11 @@
 
 import supabase from "./supabase.js";
 import { logger } from "./logger.js";
-import { hasSentEmailDelivery } from "./idempotency.js";
+import { hasSentEmailDelivery, TEST_UPDATE_EVENT } from "./idempotency.js";
 import { addAppToSpace, ChatApiError, postMessage } from "./google-chat.js";
 import { AppAuthError, getAppAccessToken } from "./google-app-auth.js";
 import { userAccessToken } from "./google-installations.js";
-import { buildChatCards, buildChatText } from "./gchat-message.js";
+import { buildChatCards, buildChatText, buildTestChatText } from "./gchat-message.js";
 import { UpstreamError } from "./errors.js";
 
 /** @typedef {{ name: string, display_name?: string }} ConfigSpace */
@@ -290,6 +290,90 @@ export async function sendPublishChats({ config, payload, fileKey, eventKey, ass
 }
 
 /**
+ * The dashboard's "Send test update": post the test message in every chosen
+ * space that still wants updates (spaces the app was removed from, or that
+ * said "stop", are skipped, as for an update). Logged under
+ * TEST_UPDATE_EVENT with `runKey`; a space that answers "not found" or
+ * "permission denied" is remembered as one the app left, as after an update,
+ * so the dashboard can say so.
+ *
+ * @param {ChatConfig & { figma_file_name?: string | null }} config
+ * @param {string} runKey  this press's event_key
+ * @returns {Promise<{ sent: number, failed: number, skipped: number, total: number, errorCodes: string[] }>}
+ */
+export async function sendTestChats(config, runKey) {
+  const spaces = normalizeSpaceList(config.gchat_spaces);
+  const total = spaces.length;
+  let sent = 0;
+  let failed = 0;
+  let skipped = 0;
+  /** @type {string[]} */
+  const errorCodes = [];
+  if (total === 0) return { sent, failed, skipped, total, errorCodes };
+
+  const { data: rows } = await supabase
+    .from("gchat_spaces")
+    .select("space_name, app_member, muted")
+    .in(
+      "space_name",
+      spaces.map((s) => s.name),
+    );
+  const state = new Map((rows ?? []).map((r) => [r.space_name, r]));
+  const pending = spaces.filter((space) => {
+    const st = state.get(space.name);
+    return !(st && (st.app_member === false || st.muted === true));
+  });
+  skipped = total - pending.length;
+  if (pending.length === 0) return { sent, failed, skipped, total, errorCodes };
+
+  const fileKey = config.figma_file_key;
+  /** @type {string} */
+  let appToken;
+  try {
+    appToken = await getAppAccessToken();
+  } catch (err) {
+    const code = err instanceof AppAuthError ? err.code : "app_auth_failed";
+    for (const space of pending) {
+      await logDelivery(config, fileKey, runKey, space.name, code, TEST_UPDATE_EVENT);
+      failed++;
+      errorCodes.push(code);
+    }
+    return { sent, failed, skipped, total, errorCodes };
+  }
+
+  const text = buildTestChatText(config.figma_file_name, fileKey);
+  const results = await Promise.allSettled(
+    pending.map(async (space) => {
+      try {
+        await postMessage(appToken, space.name, { text }, `${runKey}:${space.name}`);
+      } catch (err) {
+        const code = err instanceof ChatApiError ? err.code : "unknown";
+        await logDelivery(config, fileKey, runKey, space.name, code, TEST_UPDATE_EVENT);
+        if (code === "not_found" || code === "permission_denied") {
+          await rememberSpace(space, { app_member: false, removed_at: new Date().toISOString() });
+        }
+        logger.warn("gchat_test_post_failed", {
+          config_id: config.id,
+          space: space.name,
+          code,
+          ...chatErrorFields(err),
+        });
+        throw new ChatApiError(code, err instanceof ChatApiError ? err.status : 0);
+      }
+      await logDelivery(config, fileKey, runKey, space.name, null, TEST_UPDATE_EVENT);
+    }),
+  );
+  for (const r of results) {
+    if (r.status === "fulfilled") sent++;
+    else {
+      failed++;
+      errorCodes.push(r.reason instanceof ChatApiError ? r.reason.code : "unknown");
+    }
+  }
+  return { sent, failed, skipped, total, errorCodes };
+}
+
+/**
  * Post the update with its preview card; if Chat refuses the card (a 400, for
  * example an image it can't use), post the text alone. The text carries every
  * item and link, so nothing is lost. The retry has its own request ID, since
@@ -318,12 +402,20 @@ async function postWithPreview(appToken, spaceName, text, cardsV2, idempotencyKe
  * @param {string} eventKey
  * @param {string} spaceName
  * @param {string | null} errorCode
+ * @param {string} [eventType]
  */
-async function logDelivery(config, fileKey, eventKey, spaceName, errorCode) {
+async function logDelivery(
+  config,
+  fileKey,
+  eventKey,
+  spaceName,
+  errorCode,
+  eventType = "LIBRARY_PUBLISH",
+) {
   const { error } = await supabase.from("notification_log").insert({
     configuration_id: config.id,
     figma_file_key: fileKey,
-    event_type: "LIBRARY_PUBLISH",
+    event_type: eventType,
     event_key: eventKey,
     recipient: spaceName,
     status: errorCode ? "failed" : "sent",

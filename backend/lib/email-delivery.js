@@ -17,7 +17,7 @@
 
 import supabase from "./supabase.js";
 import { logger } from "./logger.js";
-import { buildConfirmEmail, buildPublishEmail } from "./email-message.js";
+import { buildConfirmEmail, buildPublishEmail, buildTestEmail } from "./email-message.js";
 import { mintEmailToken } from "./email-tokens.js";
 import {
   confirmedRecipients,
@@ -26,7 +26,7 @@ import {
   recordConfirmationAttempt,
 } from "./email-recipients.js";
 import { EmailSendError, sendEmail } from "./email-send.js";
-import { hasSentEmailDelivery } from "./idempotency.js";
+import { hasSentEmailDelivery, TEST_UPDATE_EVENT } from "./idempotency.js";
 
 export const CONFIRMATIONS_PER_ADDRESS_PER_DAY = 3;
 export const PUBLISH_EMAILS_PER_CONFIG_PER_DAY = 150;
@@ -213,6 +213,48 @@ export async function sendPublishEmails({ config, payload, fileKey, eventKey, as
 }
 
 /**
+ * The dashboard's "Send test update": one test email to every confirmed
+ * recipient (pending, unsubscribed and bounced addresses get nothing), with
+ * the same unsubscribe link and headers as an update. Logged under
+ * TEST_UPDATE_EVENT with `runKey`, so it never affects a publish's dedupe or
+ * the daily cap on publish emails; the caller limits how often it runs. All
+ * at once (at most 5 addresses), so a slow mail service can't hold the
+ * request past its time limit twice over.
+ *
+ * @param {EmailConfig} config
+ * @param {string} runKey  this press's event_key
+ * @returns {Promise<{ sent: number, failed: number, skipped: number, total: number, errorCodes: string[] }>}
+ */
+export async function sendTestEmails(config, runKey) {
+  const recipients = confirmedRecipients(normalizeRecipientList(config.email_recipients));
+  const results = await Promise.allSettled(
+    recipients.map(async (email) => {
+      const token = mintEmailToken("unsubscribe", config.id, email);
+      const unsubscribeUrl = `${publicUrl()}/api/email?action=unsubscribe&token=${encodeURIComponent(token)}`;
+      const mail = buildTestEmail({
+        fileName: config.figma_file_name,
+        fileKey: config.figma_file_key,
+        recipient: email,
+        unsubscribeUrl,
+      });
+      return sendLogged({ to: email, ...mail, unsubscribeUrl }, config, TEST_UPDATE_EVENT, runKey);
+    }),
+  );
+  let sent = 0;
+  let failed = 0;
+  /** @type {string[]} */
+  const errorCodes = [];
+  for (const r of results) {
+    if (r.status === "fulfilled") sent++;
+    else {
+      failed++;
+      errorCodes.push(r.reason instanceof EmailSendError ? r.reason.code : "unknown");
+    }
+  }
+  return { sent, failed, skipped: 0, total: recipients.length, errorCodes };
+}
+
+/**
  * Send one email and persist the outcome to `notification_log`. Re-throws the
  * send failure so callers can count it.
  *
@@ -231,7 +273,12 @@ async function sendLogged(mail, config, eventType, eventKey) {
       ...mail,
       tags: {
         config_id: String(config.id),
-        kind: eventType === CONFIRM_EVENT ? "confirm" : "publish",
+        kind:
+          eventType === CONFIRM_EVENT
+            ? "confirm"
+            : eventType === TEST_UPDATE_EVENT
+              ? "test"
+              : "publish",
       },
     });
   } catch (err) {
