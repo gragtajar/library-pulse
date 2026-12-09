@@ -16,6 +16,7 @@
  */
 
 import { detailsFor } from "./asset-details.js";
+import { linkSegments } from "./links.js";
 
 const MAX_ITEMS_DISPLAY = 20; // parity with slack-blocks.js
 const MAX_DESCRIPTION_CHARS = 1500;
@@ -60,10 +61,9 @@ export function buildPublishEmail(payload, fileKey, opts) {
   // in case Figma ever adds it (same rule as slack-blocks.js).
   const publisher = payload.triggered_by?.email || payload.triggered_by?.handle || "Unknown user";
   const fileName = String(payload.file_name || "Untitled").slice(0, 100);
-  const description =
-    typeof payload.description === "string"
-      ? payload.description.trim().slice(0, MAX_DESCRIPTION_CHARS)
-      : "";
+  const description = typeof payload.description === "string" ? payload.description.trim() : "";
+  // The note in pieces, its https:// addresses as links (lib/links.js).
+  const descriptionParts = description ? linkSegments(description, MAX_DESCRIPTION_CHARS) : [];
   const note = typeof opts.note === "string" && opts.note.trim() ? opts.note.trim() : "";
   const when = formatWhen(payload.timestamp, opts.timezone);
   const figmaLink = `https://www.figma.com/file/${encodeURIComponent(payload.file_key || fileKey)}`;
@@ -120,7 +120,7 @@ export function buildPublishEmail(payload, fileKey, opts) {
   rows.push(`
       <tr><td style="padding:4px 24px 8px;">${
         description
-          ? field("Description", esc(description).replace(/\n/g, "<br>"))
+          ? field("Description", descriptionHtml(descriptionParts))
           : field(
               "Description",
               `<span style="color:${C.amber};">No description provided. Please add one when publishing.</span>`,
@@ -194,7 +194,9 @@ export function buildPublishEmail(payload, fileKey, opts) {
   lines.push(`Library published: ${fileName}`, "");
   lines.push(`Published by: ${publisher}`);
   lines.push(`When: ${when}`);
-  lines.push(`Description: ${description || "No description provided."}`);
+  lines.push(
+    `Description: ${description ? descriptionParts.map((p) => p.text).join("") : "No description provided."}`,
+  );
   if (note) lines.push(`Team note: ${note}`);
   lines.push("");
   for (const cat of categories) {
@@ -319,6 +321,24 @@ export function formatWhen(raw, timezone) {
     }
   }
   return `${base} ${zone}${offset}`;
+}
+
+/**
+ * The publisher's note as HTML: plain parts escaped (line breaks kept), each
+ * https:// address an `<a>` whose text is the address as typed. `href` is the
+ * parsed URL, escaped for the attribute like every other link here. Long
+ * addresses may break anywhere, so they never widen the email.
+ *
+ * @param {import("./links.js").TextSegment[]} parts
+ */
+function descriptionHtml(parts) {
+  return parts
+    .map((p) =>
+      p.href
+        ? `<a href="${esc(p.href)}" style="color:${C.brand};word-break:break-all;">${esc(p.text)}</a>`
+        : esc(p.text).replace(/\n/g, "<br>"),
+    )
+    .join("");
 }
 
 /**

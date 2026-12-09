@@ -10,6 +10,7 @@
 
 import { escapeSlack } from "./escape.js";
 import { detailsFor, REMOVED_NOTE } from "./asset-details.js";
+import { linkSegments } from "./links.js";
 
 const MAX_ITEMS_DISPLAY = 20;
 const MAX_DESCRIPTION_CHARS = 1500;
@@ -117,14 +118,13 @@ export function buildSlackBlocks(payload, fileKey, custom = null, assets = null)
     ],
   });
 
-  // ── Description ──
+  // ── Description ── `verbatim` stops Slack from turning other text in it
+  // into links or mentions on its own (docs.slack.dev, "Text object"): the
+  // only links are the https:// addresses linked here (lib/links.js).
   if (description) {
     blocks.push({
       type: "section",
-      text: {
-        type: "mrkdwn",
-        text: `*Description:*\n${escapeSlack(description.slice(0, MAX_DESCRIPTION_CHARS))}`,
-      },
+      text: { type: "mrkdwn", text: descriptionMrkdwn(description), verbatim: true },
     });
   } else {
     blocks.push({
@@ -229,6 +229,35 @@ export function buildSlackBlocks(payload, fileKey, custom = null, assets = null)
   });
 
   return blocks;
+}
+
+/**
+ * The description section's text: the publisher's note, escaped, with each
+ * https:// address as a `<href|address as typed>` link. `&`, `<` and `>`
+ * are escaped in the address too: "All text in Slack uses the same system of
+ * escaping", and Slack decodes those three entities for display (Slack's
+ * formatting reference, github.com/slackhq/slack-api-docs page_formatting.md;
+ * docs.slack.dev "Escaping text"). Kept under the section limit: if the
+ * links' markup (or `&amp;`) makes the text too long, less of the note is
+ * shown.
+ *
+ * @param {string} description  trimmed, non-empty
+ * @returns {string}
+ */
+function descriptionMrkdwn(description) {
+  const prefix = "*Description:*\n";
+  const budget = MAX_SECTION_CHARS - prefix.length;
+  let max = MAX_DESCRIPTION_CHARS;
+  for (;;) {
+    const body = linkSegments(description, max)
+      .map((s) =>
+        s.href ? `<${escapeSlack(s.href)}|${escapeSlack(s.text)}>` : escapeSlack(s.text),
+      )
+      .join("");
+    if (body.length <= budget || max <= 0) return prefix + body;
+    // Shrink in proportion to the overshoot; always by at least one.
+    max = Math.min(max - 1, Math.floor((max * budget) / body.length));
+  }
 }
 
 /**

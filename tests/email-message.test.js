@@ -40,6 +40,39 @@ describe("buildPublishEmail", () => {
     expect(m.text).toContain("Team note: ping @design <now> & co");
   });
 
+  it("links https:// addresses in the description, and only those", () => {
+    const m = buildPublishEmail(
+      {
+        file_name: "x",
+        file_key: "k",
+        description:
+          "Ticket https://jira.example.com/browse/DS-1?a=1&b=2 and https://x.example/it's-ok. Old http://legacy.example\nThanks",
+      },
+      "k",
+      OPTS,
+    );
+    const style = 'style="color:#0969da;word-break:break-all;"';
+    expect(m.html).toContain(
+      `Ticket <a href="https://jira.example.com/browse/DS-1?a=1&amp;b=2" ${style}>https://jira.example.com/browse/DS-1?a=1&amp;b=2</a>` +
+        ` and <a href="https://x.example/it&#39;s-ok" ${style}>https://x.example/it&#39;s-ok</a>. Old http://legacy.example<br>Thanks`,
+    );
+    expect(m.html).not.toContain('href="http://legacy');
+    // The plain-text version keeps the note exactly as written.
+    expect(m.text).toContain(
+      "Description: Ticket https://jira.example.com/browse/DS-1?a=1&b=2 and https://x.example/it's-ok. Old http://legacy.example\nThanks",
+    );
+  });
+
+  it("never turns a non-https scheme in the description into a link", () => {
+    const m = buildPublishEmail(
+      { file_name: "x", file_key: "k", description: "javascript:alert(1) data:text/html,<b>x</b>" },
+      "k",
+      OPTS,
+    );
+    expect(m.html).not.toMatch(/href="(javascript|data):/);
+    expect(m.html).toContain("javascript:alert(1) data:text/html,&lt;b&gt;x&lt;/b&gt;");
+  });
+
   it("renders every change category with counts and the '…and N more' tail", () => {
     const created = Array.from({ length: 30 }, (_, i) => ({ name: `Comp${i}` }));
     const m = buildPublishEmail(

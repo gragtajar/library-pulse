@@ -20,6 +20,7 @@
 import { formatWhen } from "./email-message.js";
 import { CHAT_MESSAGE_MAX_BYTES } from "./google-chat.js";
 import { detailsFor, REMOVED_NOTE } from "./asset-details.js";
+import { linkSegments } from "./links.js";
 
 /** Items in the preview card (one widget each; a card allows 100). */
 const MAX_CARD_ITEMS = 10;
@@ -48,10 +49,7 @@ export function buildChatText(payload, fileKey, opts = {}) {
     payload.triggered_by?.email || payload.triggered_by?.handle || "Unknown user",
   );
   const when = withUtc(payload.timestamp, opts.timezone);
-  const description =
-    typeof payload.description === "string"
-      ? payload.description.trim().slice(0, MAX_DESCRIPTION_CHARS)
-      : "";
+  const description = typeof payload.description === "string" ? payload.description.trim() : "";
   const note = typeof opts.note === "string" ? opts.note.trim().slice(0, MAX_NOTE_CHARS) : "";
   const link = `https://www.figma.com/file/${encodeURIComponent(payload.file_key || fileKey)}`;
 
@@ -93,7 +91,7 @@ export function buildChatText(payload, fileKey, opts = {}) {
     lines.push(`Published by *${publisher}* · ${when}`);
     lines.push(
       description
-        ? `*Description:* ${escapeChat(description)}`
+        ? `*Description:* ${linkedDescription(description)}`
         : "_No description provided. Please add one when publishing._",
     );
     if (note) lines.push(`💬 ${escapeChat(note)}`);
@@ -133,6 +131,23 @@ export function buildChatText(payload, fileKey, opts = {}) {
     text = text.slice(0, 20_000) + "\n_…_";
   }
   return text;
+}
+
+/**
+ * The publisher's note, escaped, with each https:// address as a
+ * `<href|address as typed>` link (lib/links.js). Chat links plain addresses
+ * in a message by itself ("Google Chat … automatically hyperlinks that
+ * text", developers.google.com/workspace/chat/format-messages), so the
+ * explicit form is what makes ours exact: where an address ends, and that
+ * the link opens the address shown. `href` can't contain `|`, `<`, `>` or
+ * whitespace (an address ends at them), so it can't break out of the markup.
+ *
+ * @param {string} description  trimmed, non-empty
+ */
+function linkedDescription(description) {
+  return linkSegments(description, MAX_DESCRIPTION_CHARS)
+    .map((s) => (s.href ? `<${s.href}|${escapeChat(s.text)}>` : escapeChat(s.text)))
+    .join("");
 }
 
 /**

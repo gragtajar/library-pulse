@@ -32,6 +32,53 @@ describe("slack-blocks", () => {
     expect(desc).not.toContain("<!channel>");
   });
 
+  it("links https:// addresses in the description, and only those", () => {
+    const blocks = buildSlackBlocks(
+      {
+        file_name: "x",
+        file_key: "k",
+        description:
+          "Ticket https://jira.example.com/browse/DS-1?a=1&b=2. Old http://legacy.example, #general @here",
+      },
+      "k",
+    );
+    const section = blocks.find((b) => b?.text?.text?.startsWith("*Description:*"));
+    // Slack's own auto-linking and mention parsing are off for the note.
+    expect(section.text).toMatchObject({ type: "mrkdwn", verbatim: true });
+    expect(section.text.text).toBe(
+      "*Description:*\nTicket <https://jira.example.com/browse/DS-1?a=1&amp;b=2|https://jira.example.com/browse/DS-1?a=1&amp;b=2>. Old http://legacy.example, #general @here",
+    );
+  });
+
+  it("leaves the description section as before when it has no address", () => {
+    const blocks = buildSlackBlocks({ file_name: "x", file_key: "k", description: "a & b" }, "k");
+    const section = blocks.find((b) => b?.text?.text?.startsWith("*Description:*"));
+    expect(section.text.text).toBe("*Description:*\na &amp; b");
+  });
+
+  it("keeps a link-heavy description under Slack's 3000-character section limit", () => {
+    const url = `https://jira.example.com/browse/${"A".repeat(60)}?x=1&y=2`;
+    const description = Array.from({ length: 40 }, () => url)
+      .join(" ")
+      .slice(0, 1500);
+    const blocks = buildSlackBlocks({ file_name: "x", file_key: "k", description }, "k");
+    const text = blocks.find((b) => b?.text?.text?.startsWith("*Description:*")).text.text;
+    expect(text.length).toBeLessThanOrEqual(2900);
+    // Whole links only: every "<" opens a link that closes.
+    expect(text.match(/</g)?.length).toBe(text.match(/>/g)?.length);
+    expect(text.match(/<https:\/\//g)?.length).toBeGreaterThan(5);
+  });
+
+  it("keeps a long description of escaped characters under the section limit", () => {
+    const blocks = buildSlackBlocks(
+      { file_name: "x", file_key: "k", description: "&".repeat(1500) },
+      "k",
+    );
+    const text = blocks.find((b) => b?.text?.text?.startsWith("*Description:*")).text.text;
+    expect(text.length).toBeLessThanOrEqual(2900);
+    expect(text).toMatch(/^\*Description:\*\n(&amp;)+$/);
+  });
+
   it("escapes component names that contain Slack mention syntax", () => {
     const blocks = buildSlackBlocks(
       {
