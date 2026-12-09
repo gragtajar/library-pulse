@@ -40,6 +40,10 @@ export function applyCors(req, res, opts = {}) {
     res.setHeader("Vary", "Origin");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Figma-User");
+    // Lets the plugin read a renewed session token (lib/session.js); a
+    // cross-origin script can read only "CORS-safelisted" response headers
+    // unless the server exposes others.
+    res.setHeader("Access-Control-Expose-Headers", "X-Session-Token");
     res.setHeader("Access-Control-Max-Age", "600");
   } else {
     // Origin present but not in the allow list — refuse to set the header

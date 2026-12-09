@@ -46,7 +46,7 @@ export default withErrorHandling(
     if (applyCors(req, res)) return;
     if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
-    const callerId = requireSession(req);
+    const callerId = requireSession(req, res);
     const body = /** @type {Record<string, unknown> | null} */ (req.body) ?? {};
     const candidates = assertAssetCandidates(body.candidates);
 

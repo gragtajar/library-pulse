@@ -115,8 +115,11 @@ manages that file's single shared config. The backend enforces this as follows:
   expires in 10 minutes. The callback claims the session atomically (a conditional
   `UPDATE`), so a `state` value can never be replayed.
 - **API authentication:** after Figma OAuth, the backend issues an
-  **HMAC-SHA256-signed session token** (30-day expiry, signing key derived from
-  `ENCRYPTION_KEY`) bound to the verified Figma user id. Every
+  **HMAC-SHA256-signed session token** (signing key derived from `ENCRYPTION_KEY`)
+  bound to the verified Figma user id. A token expires 30 days after it was issued; a
+  token used more than a day after issue gets a fresh one in the `X-Session-Token`
+  response header, but never past 90 days from the Figma sign-in that started the
+  session (when that sign-in's Figma access token expires). Every
   configuration API call must present this token as a bearer credential; the user id
   is derived from the verified token, never from a client-supplied header. One user
   therefore cannot read or modify another user's configuration.
@@ -186,8 +189,9 @@ the providers' own encryption.
 - Application-level rate limiting / DoS. We rely on Vercel's per-account limits and do
   not yet add app-level rate limiting.
 - The session token is a bearer credential stored in the plugin's sandboxed
-  `clientStorage`; if a user's own device is compromised it could be reused, but it only
-  authorizes actions on that same user's configuration and cannot read file contents.
+  `clientStorage`; if a user's own device is compromised it could be reused (and, while
+  in use, renewed up to 90 days from that user's Figma sign-in), but it only authorizes
+  actions on that same user's configuration and cannot read file contents.
 
 ## Dependencies
 

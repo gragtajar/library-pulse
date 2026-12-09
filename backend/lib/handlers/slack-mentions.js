@@ -48,7 +48,7 @@ export default withErrorHandling(
     if (applyCors(req, res)) return;
     if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
 
-    const callerId = requireSession(req);
+    const callerId = requireSession(req, res);
     const { teamId, botToken } = await resolveWorkspaceToken(
       callerId,
       single(req.query.fileKey),

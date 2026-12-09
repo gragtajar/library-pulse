@@ -1694,7 +1694,26 @@
       async function api(path, init = {}) {
         const headers = Object.assign({ "Content-Type": "application/json" }, init.headers || {});
         if (app.sessionToken) headers["Authorization"] = `Bearer ${app.sessionToken}`;
-        return fetch(API_BASE + path, Object.assign({}, init, { headers }));
+        const res = await fetch(API_BASE + path, Object.assign({}, init, { headers }));
+        adoptRenewedSession(res);
+        return res;
+      }
+
+      // The backend renews a session that's in use (lib/session.js): a response
+      // may carry a fresh token in X-Session-Token. Keep it, in memory and in
+      // the plugin's storage, so someone who keeps using the plugin isn't asked
+      // to confirm Figma again every 30 days (the cap is 90 days from the
+      // Figma sign-in). Never resurrects a session that was just cleared.
+      function adoptRenewedSession(res) {
+        try {
+          const fresh = res && res.headers && res.headers.get("X-Session-Token");
+          if (!fresh || !app.sessionToken || fresh === app.sessionToken) return;
+          app.sessionToken = fresh;
+          app.figmaAuth = Object.assign({}, app.figmaAuth, { session_token: fresh });
+          setStorage("figma_auth", app.figmaAuth);
+        } catch (_) {
+          // A renewal is a convenience; the current token still works.
+        }
       }
 
       // ── App state ──
@@ -1722,6 +1741,8 @@
         spacesTruncated: false,
         figmaConnected: false,
         sessionToken: null,
+        // What's stored as "figma_auth": { figma_user_id, session_token }.
+        figmaAuth: null,
         channels: [],
         configId: null,
         isOwner: false,
@@ -1820,6 +1841,7 @@
         if (figmaData && figmaData.session_token) {
           app.figmaConnected = true;
           app.sessionToken = figmaData.session_token;
+          app.figmaAuth = figmaData;
         }
 
         // Source of truth is the CURRENT FILE, not a cached config id. With a
@@ -1832,6 +1854,7 @@
             if (res.status === 401) {
               app.figmaConnected = false;
               app.sessionToken = null;
+              app.figmaAuth = null;
               setStorage("figma_auth", null);
             } else if (res.ok) {
               const data = await readJson(res);
@@ -2014,12 +2037,14 @@
             );
             return;
           }
-          // 401 = the stored plugin session expired (sessions last 30 days) or
-          // is invalid. Refresh can't fix that, so clear it and re-run the
-          // automatic Figma connect; markFigmaConnected() restarts detection
-          // with the new session once the browser confirmation completes.
+          // 401 = the stored plugin session expired (30 days unused, or 90 days
+          // after its Figma sign-in) or is invalid. Refresh can't fix that, so
+          // clear it and re-run the automatic Figma connect; markFigmaConnected()
+          // restarts detection with the new session once the browser
+          // confirmation completes.
           if (res.status === 401) {
             app.sessionToken = null;
+            app.figmaAuth = null;
             app.figmaConnected = false;
             setStorage("figma_auth", null);
             updateSetupState();
@@ -2920,6 +2945,7 @@
             onCompleted(statusData) {
               cancelFigmaPoll = null;
               app.sessionToken = statusData.data.session_token;
+              app.figmaAuth = statusData.data;
               setStorage("figma_auth", statusData.data);
               markFigmaConnected();
               notify("Figma connected!");
