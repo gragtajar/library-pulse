@@ -5,7 +5,7 @@
  *
  *   [{ email, status: "pending" | "confirmed" | "unsubscribed",
  *      added_at, confirmed_at,
- *      confirmation_sent_at?, confirmation_error? }]
+ *      confirmation_sent_at?, confirmation_error?, timezone? }]
  *
  * Double opt-in: an address is added as "pending", becomes "confirmed" only
  * when its owner clicks the confirmation link, and only confirmed addresses
@@ -20,6 +20,12 @@
  * didn't), so the dashboard can say "the email never went out" instead of
  * "pending", and offer to send it again. Both are absent on entries from
  * before this was recorded.
+ *
+ * `timezone` is the IANA zone the recipient's own browser reported when they
+ * confirmed (lib/email-links.js); their emails show the publish time in it.
+ * Entries without one (confirmed before this was recorded, or a browser that
+ * reported none) use the zone saved with the list. It is never sent to the
+ * plugin (api/config.js strips it).
  */
 
 /** @typedef {"pending" | "confirmed" | "unsubscribed"} RecipientStatus */
@@ -31,9 +37,13 @@
  * @property {string | null} confirmed_at
  * @property {string | null} [confirmation_sent_at]  when the last confirmation email went out
  * @property {string | null} [confirmation_error]    the send error of the last attempt, if it failed
+ * @property {string} [timezone]                     the recipient's own zone, reported when they confirmed
  */
 
 const STATUSES = new Set(["pending", "confirmed", "unsubscribed"]);
+
+/** The shape validators.js assertTimezone() accepts; the full check runs when it is stored. */
+const TIMEZONE_SHAPE = /^[A-Za-z0-9_+\-/]{1,64}$/;
 
 /**
  * Defensive read of the stored list: drops anything that isn't a well-formed
@@ -61,6 +71,9 @@ export function normalizeRecipientList(raw) {
         : {}),
       ...(typeof e.confirmation_error === "string" && e.confirmation_error
         ? { confirmation_error: e.confirmation_error.slice(0, 80) }
+        : {}),
+      ...(typeof e.timezone === "string" && TIMEZONE_SHAPE.test(e.timezone)
+        ? { timezone: e.timezone }
         : {}),
     });
   }
@@ -158,4 +171,36 @@ export function setRecipientStatus(list, email, status, now = new Date().toISOSt
       ? { ...r, status, confirmed_at: status === "confirmed" ? (r.confirmed_at ?? now) : null }
       : r,
   );
+}
+
+/**
+ * Record the time zone a recipient's browser reported, on their entry.
+ * Returns null when the address isn't on the list. The zone must already be
+ * validated (validators.js assertTimezone).
+ *
+ * @param {Recipient[]} list
+ * @param {string} email
+ * @param {string} timezone
+ * @returns {Recipient[] | null}
+ */
+export function setRecipientTimezone(list, email, timezone) {
+  if (!list.some((r) => r.email === email)) return null;
+  return list.map((r) => (r.email === email ? { ...r, timezone } : r));
+}
+
+/**
+ * Remove what only the backend needs from a stored list before it goes to the
+ * plugin: each recipient's own time zone, which editors of the file have no
+ * use for. Anything that isn't an array is returned unchanged.
+ *
+ * @param {unknown} raw
+ * @returns {unknown}
+ */
+export function recipientsForClient(raw) {
+  if (!Array.isArray(raw)) return raw;
+  return raw.map((entry) => {
+    if (!entry || typeof entry !== "object" || !("timezone" in entry)) return entry;
+    const { timezone: _private, ...rest } = /** @type {Record<string, unknown>} */ (entry);
+    return rest;
+  });
 }

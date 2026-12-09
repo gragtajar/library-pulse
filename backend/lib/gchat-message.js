@@ -11,7 +11,10 @@
  * component named `<users/all>` would ping the whole space.
  *
  * Chat has no per-viewer time token, so the time is rendered in the zone of
- * the editor who saved the spaces, like the email does.
+ * the editor who saved the spaces, followed by the same moment in UTC for
+ * readers elsewhere ("… 10:42 America/New_York (GMT-5) · 8 Dec 2026, 15:42
+ * UTC"). Google's formatting guide lists a <time> tag for card text, but
+ * documents nothing about the reader's zone, so it isn't relied on.
  */
 
 import { formatWhen } from "./email-message.js";
@@ -44,7 +47,7 @@ export function buildChatText(payload, fileKey, opts = {}) {
   const publisher = escapeChat(
     payload.triggered_by?.email || payload.triggered_by?.handle || "Unknown user",
   );
-  const when = formatWhen(payload.timestamp, opts.timezone);
+  const when = withUtc(payload.timestamp, opts.timezone);
   const description =
     typeof payload.description === "string"
       ? payload.description.trim().slice(0, MAX_DESCRIPTION_CHARS)
@@ -220,6 +223,27 @@ function escHtml(s) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/**
+ * The publish time in the saved zone, then in UTC, unless the saved zone is
+ * UTC already or the time is unknown ("just now").
+ *
+ * @param {unknown} raw
+ * @param {string | null | undefined} timezone
+ * @returns {string}
+ */
+export function withUtc(raw, timezone) {
+  const local = formatWhen(raw, timezone);
+  if (
+    !timezone ||
+    /^(utc|etc\/utc|gmt|etc\/gmt|etc\/universal|universal|zulu|etc\/zulu)$/i.test(timezone)
+  ) {
+    return local;
+  }
+  const utc = formatWhen(raw, "UTC");
+  if (utc === "just now" || local === utc || local.endsWith(" UTC")) return local;
+  return `${local} · ${utc}`;
 }
 
 export const CHAT_REPLIES = {

@@ -4,13 +4,27 @@
  * the unsubscribe prompt (GET) and its result (POST).
  *
  * Same discipline as lib/oauth-result-page.js: every string that could carry
- * user data (file names) is HTML-escaped, and a strict CSP means no scripts
- * at all. The one difference is `form-action 'self'`: the unsubscribe page
+ * user data (file names) is HTML-escaped, and a strict CSP allows no scripts
+ * but one. The one difference is `form-action 'self'`: the unsubscribe page
  * needs a real button (a POST) so that link-scanning mail gateways, which
  * follow GET links, can't unsubscribe people by accident.
+ *
+ * The one script: the confirmation page (`captureTimezone`) fills a hidden
+ * field with the time zone the recipient's browser reports, so their emails
+ * can show publish times in it (lib/email-links.js). The CSP allows exactly
+ * that script by its SHA-256 hash; with scripts off, the field stays empty
+ * and the address is confirmed all the same.
  */
 
+import { createHash } from "node:crypto";
 import { escapeHtml } from "./escape.js";
+
+/** Fills the confirmation form's hidden `tz` field; never throws. */
+export const TIMEZONE_SCRIPT =
+  'try{document.getElementById("tz").value=Intl.DateTimeFormat().resolvedOptions().timeZone||""}catch(e){}';
+
+/** The CSP source that allows TIMEZONE_SCRIPT and nothing else. */
+export const TIMEZONE_SCRIPT_HASH = `'sha256-${createHash("sha256").update(TIMEZONE_SCRIPT).digest("base64")}'`;
 
 /**
  * @param {import("./types.js").VercelResponse} res
@@ -18,7 +32,7 @@ import { escapeHtml } from "./escape.js";
  *   tone: "success" | "error" | "neutral",
  *   heading: string,
  *   message: string,
- *   form?: { action: string, buttonLabel: string, buttonTone?: "primary" | "danger" },
+ *   form?: { action: string, buttonLabel: string, buttonTone?: "primary" | "danger", captureTimezone?: boolean },
  *   status?: number,
  * }} opts
  * @returns {import("./types.js").VercelResponse}
@@ -31,17 +45,22 @@ export function renderEmailPage(res, { tone, heading, message, form, status = 20
   const buttonHover = danger ? "#a40e26" : "#0757b5";
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  const captureTimezone = form?.captureTimezone === true;
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" +
+      (captureTimezone ? `; script-src ${TIMEZONE_SCRIPT_HASH}` : ""),
   );
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Cache-Control", "no-store");
 
+  const zoneField = captureTimezone
+    ? `<input type="hidden" name="tz" id="tz" value=""><script>${TIMEZONE_SCRIPT}</script>`
+    : "";
   const button = form
-    ? `<form method="post" action="${escapeHtml(form.action)}"><button type="submit">${escapeHtml(form.buttonLabel)}</button></form>`
+    ? `<form method="post" action="${escapeHtml(form.action)}">${zoneField}<button type="submit">${escapeHtml(form.buttonLabel)}</button></form>`
     : "";
 
   return res.status(status).send(`<!doctype html>
