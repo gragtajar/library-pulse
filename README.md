@@ -135,6 +135,38 @@ Only needed for the **email** destination. Library Pulse sends through [Amazon S
 
 Apply `database/migrations/006-email-destination.sql` if your database predates it.
 
+#### Bounce and complaint events (recommended)
+
+With these, an address that bounces permanently is marked **Bounced** in the plugin and gets nothing more, and an address whose owner marks an email as spam is unsubscribed. Without them, email works as before. Everything is in the same AWS region as your SES identity.
+
+1. **SNS topic.** In Amazon SNS, create a **Standard** topic (SES doesn't support FIFO topics), e.g. `library-pulse-ses-events`. In its **Access policy**, allow SES to publish, limited to your account and configuration set (AWS's policy for SES event destinations):
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Principal": { "Service": "ses.amazonaws.com" },
+         "Action": "sns:Publish",
+         "Resource": "arn:aws:sns:<region>:<account-id>:library-pulse-ses-events",
+         "Condition": {
+           "StringEquals": {
+             "AWS:SourceAccount": "<account-id>",
+             "AWS:SourceArn": "arn:aws:ses:<region>:<account-id>:configuration-set/library-pulse"
+           }
+         }
+       }
+     ]
+   }
+   ```
+   Optionally set the topic's signature version to 2 (SHA256), which AWS recommends; the backend verifies both.
+2. **Configuration set.** In SES, create a configuration set, e.g. `library-pulse`, and add an event destination of type **Amazon SNS** for the **Hard bounces** and **Complaints** event types, pointing at the topic.
+3. **Vercel.** Set `SES_CONFIGURATION_SET` (e.g. `library-pulse`) and `SES_EVENTS_TOPIC_ARN` (the topic's ARN), then redeploy.
+4. **Subscription.** In the topic, create a subscription with protocol **HTTPS** and endpoint `<PUBLIC_URL>/api/email?action=events`. The backend verifies SNS's signature and the topic, then confirms the subscription itself; its status turns to **Confirmed**.
+5. **Test.** Add `bounce@simulator.amazonses.com` (SES's mailbox simulator) as an address in the plugin. Its confirmation email bounces, and the address shows **Bounced**.
+
+If the configuration set is missing or your IAM policy doesn't allow it, emails still go out (without it) and the logs show `ses_configuration_set_refused`.
+
 ### 5. Set up Google Chat (optional)
 
 Only needed for the **Google Chat** destination. Users sign in with Google from the plugin, pick the spaces they belong to, and Library Pulse adds itself to those spaces; updates are then posted by the Library Pulse Chat app itself. Everything below happens in one Google Cloud project owned by a Google Workspace account (the Chat API requires "A Business or Enterprise Google Workspace account").
@@ -357,6 +389,8 @@ See [SECURITY.md](./SECURITY.md) for the full policy and threat model.
 | `SES_SECRET_ACCESS_KEY`                  | Email only: that user's secret key                                                                      |
 | `EMAIL_FROM`                             | Email only: verified sender, e.g. `Library Pulse <notifications@updates.example.com>`                   |
 | `EMAIL_FEEDBACK_ADDRESS`                 | Email only, recommended: verified mailbox that receives replies and SES's bounce and complaint forwards |
+| `SES_CONFIGURATION_SET`                  | Email only, recommended: SES configuration set that publishes bounce and complaint events               |
+| `SES_EVENTS_TOPIC_ARN`                   | Email only, with the above: ARN of the SNS topic those events go to; only its messages are accepted     |
 | `GOOGLE_PUBLIC_URL`                      | Google Chat only: the origin Google talks to (redirect URI and Chat endpoint), defaults to `PUBLIC_URL` |
 | `GOOGLE_CLIENT_ID`                       | Google Chat only: OAuth client id (Web application)                                                     |
 | `GOOGLE_CLIENT_SECRET`                   | Google Chat only: that client's secret                                                                  |
@@ -384,9 +418,9 @@ The SES credentials use their own names on purpose. Vercel's function runtime ca
 
 6. **Very large Slack workspaces.** The pickers fetch up to ~9,600 raw records per directory (with a per-workspace 10-minute cache). Beyond that, the list is served partially and the UI shows a "list may be incomplete" hint.
 
-7. **Email shows one time zone per file.** Slack shows each reader their own local time; email can't. Publish times use the time zone of whoever last saved the address list, and the email names that zone.
+7. **Time zones.** Slack shows each reader their own local time. An email shows its recipient's own time zone once they confirm (before that, the zone of whoever last saved the list). Google Chat can't show each reader their own time, so a post shows the saved zone followed by UTC.
 
-8. **Bounced addresses aren't marked in the plugin yet.** Amazon SES stops delivering to an address that hard-bounces (its account-level suppression list) and forwards bounce and complaint notices to `EMAIL_FEEDBACK_ADDRESS`, but the plugin still lists the address as Confirmed.
+8. **Bounces need the event setup.** With [bounce and complaint events](#bounce-and-complaint-events-recommended) set up, a permanently bounced address shows **Bounced** and a spam report unsubscribes the address. Without it, Amazon SES still stops delivering to an address that hard-bounces (its account-level suppression list) and forwards the notices to `EMAIL_FEEDBACK_ADDRESS`, but the plugin lists the address as Confirmed.
 
 9. **A lost confirmation email** is re-sent with **Resend** next to the address on the dashboard (at most 3 per address per day); removing the address and adding it again also works.
 

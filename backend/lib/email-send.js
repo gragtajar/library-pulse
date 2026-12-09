@@ -12,9 +12,18 @@
  *
  * SES has no idempotency token, so de-duplication is the caller's job: the
  * webhook checks `notification_log` per recipient before it sends.
+ *
+ * Bounces and complaints: with `SES_CONFIGURATION_SET` set, every email names
+ * that configuration set and carries tags (`config_id`, `kind`), and SES
+ * publishes the set's Bounce and Complaint events to Amazon SNS, which posts
+ * them to /api/email?action=events (lib/email-events.js). If SES refuses the
+ * set (it doesn't exist, or IAM doesn't allow it), the email goes out again
+ * without it and the instance stops using it: a setup mistake can cost bounce
+ * tracking, never an email.
  */
 
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { logger } from "./logger.js";
 
 /** A failed send, carrying a short machine-readable code (the SES error name). */
 export class EmailSendError extends Error {
@@ -37,7 +46,14 @@ export class EmailSendError extends Error {
  * @property {string} html
  * @property {string} text
  * @property {string} [unsubscribeUrl]  adds the RFC 8058 one-click headers
+ * @property {Record<string, string>} [tags]  SES message tags, e.g. { config_id, kind }
  */
+
+/** SES tag names and values: "ASCII letters, numbers, underscores, or dashes" (MessageTag). */
+const TAG_SAFE = /^[A-Za-z0-9_-]{1,256}$/;
+
+/** Set when SES refused the configuration set; later sends skip it. */
+let configurationSetRefused = false;
 
 /** @type {SESv2Client | null} */
 let cachedClient = null;
@@ -68,8 +84,11 @@ function getClient() {
  * `feedbackAddress` (optional) receives replies and SES's bounce/complaint
  * forwards, so the From address itself doesn't need a mailbox.
  *
+ * `configurationSet` (optional) names the SES configuration set that
+ * publishes bounce and complaint events; the message's tags go with it.
+ *
  * @param {OutgoingEmail} msg
- * @param {{ from: string, feedbackAddress?: string | null }} sender
+ * @param {{ from: string, feedbackAddress?: string | null, configurationSet?: string | null }} sender
  */
 export function buildSendInput(msg, sender) {
   /** @type {Array<{ Name: string, Value: string }>} */
@@ -80,9 +99,18 @@ export function buildSendInput(msg, sender) {
       { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
     );
   }
+  const tags = Object.entries(msg.tags ?? {})
+    .filter(([name, value]) => TAG_SAFE.test(name) && TAG_SAFE.test(value))
+    .map(([Name, Value]) => ({ Name, Value }));
   return {
     FromEmailAddress: sender.from,
     Destination: { ToAddresses: [msg.to] },
+    ...(sender.configurationSet
+      ? {
+          ConfigurationSetName: sender.configurationSet,
+          ...(tags.length ? { EmailTags: tags } : {}),
+        }
+      : {}),
     ...(sender.feedbackAddress
       ? {
           ReplyToAddresses: [sender.feedbackAddress],
@@ -126,18 +154,48 @@ export function sendErrorCode(err) {
  * @returns {Promise<{ messageId: string | null }>}
  */
 export async function sendEmail(msg, deps = {}) {
-  const input = buildSendInput(msg, {
+  const sender = {
     from: envOrThrow("EMAIL_FROM"),
     feedbackAddress: process.env.EMAIL_FEEDBACK_ADDRESS || null,
-  });
+    configurationSet: configurationSetRefused ? null : process.env.SES_CONFIGURATION_SET || null,
+  };
   try {
     const client = deps.client ?? getClient();
-    const out = await client.send(new SendEmailCommand(input));
-    return { messageId: typeof out?.MessageId === "string" ? out.MessageId : null };
+    try {
+      return await sendOnce(client, buildSendInput(msg, sender));
+    } catch (err) {
+      // The configuration set is missing, or IAM doesn't allow it: send
+      // without it, and stop using it in this instance.
+      const code = sendErrorCode(err);
+      if (
+        !sender.configurationSet ||
+        (code !== "NotFoundException" && code !== "AccessDeniedException")
+      ) {
+        throw err;
+      }
+      configurationSetRefused = true;
+      logger.warn("ses_configuration_set_refused", { code });
+      return await sendOnce(client, buildSendInput(msg, { ...sender, configurationSet: null }));
+    }
   } catch (err) {
     if (err instanceof EmailSendError) throw err;
     throw new EmailSendError(sendErrorCode(err), err);
   }
+}
+
+/**
+ * @param {{ send: (command: any) => Promise<any> }} client
+ * @param {ReturnType<typeof buildSendInput>} input
+ * @returns {Promise<{ messageId: string | null }>}
+ */
+async function sendOnce(client, input) {
+  const out = await client.send(new SendEmailCommand(input));
+  return { messageId: typeof out?.MessageId === "string" ? out.MessageId : null };
+}
+
+/** Test seam: forget that SES refused the configuration set. */
+export function resetConfigurationSetState() {
+  configurationSetRefused = false;
 }
 
 /** @param {string} name */

@@ -437,6 +437,9 @@ async function resendConfirmation(res, row, emailRaw, callerId) {
   if (!entry) throw new ValidationError("recipient_not_found");
   if (entry.status === "confirmed") throw new ValidationError("already_confirmed");
   if (entry.status === "unsubscribed") throw new ValidationError("email_unsubscribed");
+  // SES reported a permanent bounce: another email would bounce (or be
+  // suppressed) too. Removing and re-adding the address starts over.
+  if (entry.status === "bounced") throw new ValidationError("email_bounced");
 
   const { recipients, ...emailConfirmations } = await sendConfirmations(row, [email]);
   const { data, error } = await supabase
