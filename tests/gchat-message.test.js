@@ -69,9 +69,29 @@ describe("buildChatText", () => {
     expect(t).not.toContain("<users/all>");
     expect(t).not.toContain("<https://evil.example|here>");
     expect(t).toContain("‹users/all›");
-    // The one link in the message is ours.
-    expect(t.match(/<https:\/\//g)?.length).toBe(1);
+    // The note's address is a link that shows the address itself, never a
+    // label the publisher chose ("here"); the rest of their markup is inert.
+    expect(t).toContain("*Description:* see ‹<https://evil.example/|https://evil.example>|here›");
+    expect(t.match(/<https:\/\//g)?.length).toBe(2);
     expect(escapeChat("<b>")).toBe("‹b›");
+  });
+
+  it("links https:// addresses in the description with the address as the text", () => {
+    const t = buildChatText(
+      {
+        ...PAYLOAD,
+        description: "Ticket: https://linear.app/acme/issue/DS-9. Old: http://legacy.example",
+      },
+      "abcDEF123456",
+      {},
+    );
+    expect(t).toContain(
+      "*Description:* Ticket: <https://linear.app/acme/issue/DS-9|https://linear.app/acme/issue/DS-9>. Old: http://legacy.example",
+    );
+  });
+
+  it("keeps the description as before when it has no address", () => {
+    expect(text).toContain("*Description:* New buttons & a *fix*");
   });
 
   it("lists at most 20 names per list and counts the rest", () => {
