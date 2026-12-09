@@ -108,7 +108,7 @@ function queryParam(req, name) {
  * @param {import("../lib/types.js").VercelResponse} res
  */
 async function handleGet(req, res) {
-  const callerId = requireSession(req);
+  const callerId = requireSession(req, res);
   const fileKey = queryParam(req, "fileKey");
 
   // ── New per-file path: the file's shared config ──
@@ -152,7 +152,7 @@ async function handleGet(req, res) {
  * @param {import("../lib/types.js").VercelResponse} res
  */
 async function handlePost(req, res) {
-  const callerId = requireSession(req);
+  const callerId = requireSession(req, res);
   const body = /** @type {Record<string, unknown> | null} */ (req.body) ?? {};
 
   const fileKey = assertFigmaFileKey(body.fileKey);
@@ -267,7 +267,7 @@ async function handlePost(req, res) {
  * @param {import("../lib/types.js").VercelResponse} res
  */
 async function handlePut(req, res) {
-  const callerId = requireSession(req);
+  const callerId = requireSession(req, res);
   const body = /** @type {Record<string, unknown> | null} */ (req.body) ?? {};
 
   const row = await locateConfig(body.id, body.fileKey);
@@ -329,7 +329,7 @@ async function handlePut(req, res) {
  * @param {import("../lib/types.js").VercelResponse} res
  */
 async function handleDelete(req, res) {
-  const callerId = requireSession(req);
+  const callerId = requireSession(req, res);
   const row = await locateConfig(queryParam(req, "id"), queryParam(req, "fileKey"));
   if (!row) throw new NotFoundError("config_not_found");
 
