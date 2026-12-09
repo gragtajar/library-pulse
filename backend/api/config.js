@@ -197,14 +197,13 @@ async function handlePost(req, res) {
   const createPlan = planCreate(body);
 
   // Optional team note (migration 004). Only touch the columns when the client
-  // sent the fields, so a pre-004 database never sees them. Mentions are a
-  // Slack concept: an email config keeps the note as plain text.
+  // sent the fields, so a pre-004 database never sees them. Its mentions are
+  // validated for the destination (an email config keeps none).
   /** @type {Record<string, unknown>} */
   const noteFields = {};
   if (body.customMessage !== undefined) {
     noteFields.custom_message = assertCustomMessage(body.customMessage);
-    noteFields.custom_mentions =
-      createPlan.destination !== "slack" ? [] : assertMentionList(body.customMentions);
+    noteFields.custom_mentions = assertMentionList(body.customMentions, createPlan.destination);
   }
 
   // One config per file. If it already exists and the caller isn't the setter,
@@ -331,12 +330,11 @@ async function handlePut(req, res) {
   if (typeof body.fileName === "string") updates.figma_file_name = body.fileName.slice(0, 200);
   if (typeof body.isActive === "boolean") updates.is_active = body.isActive;
   // Optional team note — sending customMessage (even null/empty to clear it)
-  // updates both columns; the mention list is re-validated wholesale. An
-  // email config keeps the note as plain text (mentions are Slack-only).
+  // updates both columns; the mention list is re-validated wholesale for the
+  // destination (an email config keeps none).
   if (body.customMessage !== undefined) {
     updates.custom_message = assertCustomMessage(body.customMessage);
-    updates.custom_mentions =
-      plan.destination !== "slack" ? [] : assertMentionList(body.customMentions);
+    updates.custom_mentions = assertMentionList(body.customMentions, plan.destination);
   }
 
   if (Object.keys(updates).length === 0) {

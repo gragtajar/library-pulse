@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * The three Google Chat API calls Library Pulse makes
+ * The Google Chat API calls Library Pulse makes
  * (developers.google.com/workspace/chat/api/reference/rest):
  *
  *   listSpaces     spaces.list, with the USER's token (chat.spaces.readonly):
@@ -10,6 +10,8 @@
  *                  name users/app. The app can't add itself with its own token.
  *   postMessage    spaces.messages.create, with the APP's token (chat.bot):
  *                  the update is posted by Library Pulse itself.
+ *   listSpacePeople  spaces.members.list, with the APP's token (chat.bot):
+ *                  the people in a space the app is in, for mentions.
  *
  * Every failure is a `ChatApiError` with a short machine-readable code the
  * callers map to a delivery status or a plugin error.
@@ -91,6 +93,47 @@ export async function addAppToSpace(accessToken, spaceName) {
     if (err instanceof ChatApiError && err.status === 409) return;
     throw err;
   }
+}
+
+/**
+ * The people in a space, as the app sees them: spaces.members.list with the
+ * APP's token (chat.bot), which "lists memberships in spaces that the Chat
+ * app has access to". Only people (`member.type = "HUMAN"`) who have joined
+ * are returned; with app authentication Google always fills in their
+ * `displayName` (User reference). Used for the custom message's @ list and,
+ * before an update is posted, to mention a person only in a space they're in.
+ *
+ * @param {string} appToken   the app's token (chat.bot)
+ * @param {string} spaceName  "spaces/…"
+ * @param {{ maxPages?: number }} [opts]
+ * @returns {Promise<{ members: Array<{ name: string, displayName: string }>, truncated: boolean }>}
+ */
+export async function listSpacePeople(appToken, spaceName, opts = {}) {
+  assertSpaceName(spaceName);
+  const maxPages = opts.maxPages ?? 3;
+  /** @type {Array<{ name: string, displayName: string }>} */
+  const members = [];
+  let pageToken = "";
+  let pages = 0;
+  do {
+    const url = new URL(`${CHAT_API}/${spaceName}/members`);
+    url.searchParams.set("pageSize", "1000");
+    url.searchParams.set("filter", 'member.type = "HUMAN"');
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const data = await chatRequest(appToken, "GET", url.toString());
+    for (const m of Array.isArray(data.memberships) ? data.memberships : []) {
+      if (m?.state !== undefined && m.state !== "JOINED") continue;
+      const name = m?.member?.name;
+      if (typeof name !== "string" || !/^users\/\d{1,40}$/.test(name)) continue;
+      members.push({
+        name,
+        displayName: typeof m.member.displayName === "string" ? m.member.displayName : "",
+      });
+    }
+    pageToken = typeof data.nextPageToken === "string" ? data.nextPageToken : "";
+    pages++;
+  } while (pageToken && pages < maxPages);
+  return { members, truncated: Boolean(pageToken) };
 }
 
 /**

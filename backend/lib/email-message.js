@@ -7,8 +7,9 @@
  * "Open in Figma") from the same `LIBRARY_PUBLISH` payload, rendered as a
  * mail-client-safe HTML table with a plain-text twin. Every user-controlled
  * value (file name, publisher handle, item names, description, note) goes
- * through `esc` before it reaches the HTML, and the note is plain text here —
- * Slack mention tokens are a Slack-only concept.
+ * through `esc` before it reaches the HTML. In the description and the team
+ * note, an address that starts with https:// is a link (lib/links.js);
+ * mentions don't exist in email, so the note has none.
  *
  * Time: Slack renders our timestamp in each reader's own zone; email can't,
  * so the publish time is shown in the timezone the editor saved with the
@@ -128,7 +129,7 @@ export function buildPublishEmail(payload, fileKey, opts) {
       }</td></tr>`);
   if (note) {
     rows.push(`
-      <tr><td style="padding:4px 24px 8px;">${field("Team note", esc(note).replace(/\n/g, "<br>"))}</td></tr>`);
+      <tr><td style="padding:4px 24px 8px;">${field("Team note", descriptionHtml(linkSegments(note)))}</td></tr>`);
   }
   rows.push(`
       <tr><td style="padding:8px 24px 0;"><div style="border-top:1px solid ${C.border};"></div></td></tr>`);
@@ -388,8 +389,9 @@ export function formatWhen(raw, timezone) {
 }
 
 /**
- * The publisher's note as HTML: plain parts escaped (line breaks kept), each
- * https:// address an `<a>` whose text is the address as typed. `href` is the
+ * The publisher's note (or the team's) as HTML: plain parts escaped (line
+ * breaks kept), each https:// address an `<a>` whose text is the address as
+ * typed. `href` is the
  * parsed URL, escaped for the attribute like every other link here. Long
  * addresses may break anywhere, so they never widen the email.
  *

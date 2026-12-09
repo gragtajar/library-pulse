@@ -7,6 +7,7 @@
  */
 
 import { ValidationError } from "./errors.js";
+import { MENTION_TYPES } from "./custom-note.js";
 
 /** Slack channel IDs: public `C…`, private `G…`, DM `D…`, MPIM `MP…`. */
 const SLACK_CHANNEL_ID = /^(C|G|D|MP)[A-Z0-9]{6,20}$/;
@@ -102,9 +103,16 @@ export function assertAssetCandidates(v) {
   });
 }
 
-/** Slack user IDs (`U…`/`W…`) and user-group IDs (`S…`). */
+/**
+ * Slack user IDs (`U…`/`W…`), user-group IDs (`S…`), and the channels a
+ * custom message can link (`C…`, and `G…` for older private channels; not
+ * DMs).
+ */
 const SLACK_USER_ID = /^[UW][A-Z0-9]{2,20}$/;
 const SLACK_USERGROUP_ID = /^S[A-Z0-9]{2,20}$/;
+const MENTION_CHANNEL_ID = /^[CG][A-Z0-9]{6,20}$/;
+/** A Google Chat person: `users/` and the numeric People API id. */
+const CHAT_USER_ID = /^users\/\d{1,40}$/;
 
 const CUSTOM_MESSAGE_MAX = 500;
 const MENTION_LABEL_MAX = 80;
@@ -130,32 +138,67 @@ export function assertCustomMessage(v) {
 }
 
 /**
- * Validate the picker-chosen mention list stored alongside the custom message.
- * Each entry must be `{ id, type, label }` with a well-formed Slack id for its
- * type — this is what makes server-side token substitution injection-proof.
+ * What each mention kind's id must look like (lib/custom-note.js lists the
+ * kinds). Slack: people `U…`/`W…`, user groups `S…`, channels `C…` (and the
+ * older `G…` for private ones), and "here" / "channel". Google Chat: a
+ * person's `users/{numeric id}`, and `users/all`.
+ *
+ * @type {Record<string, (id: string) => boolean>}
+ */
+const MENTION_ID_OK = {
+  user: (id) => SLACK_USER_ID.test(id),
+  usergroup: (id) => SLACK_USERGROUP_ID.test(id),
+  channel: (id) => MENTION_CHANNEL_ID.test(id),
+  special: (id) => id === "here" || id === "channel",
+  gchat_user: (id) => CHAT_USER_ID.test(id),
+  gchat_all: (id) => id === "users/all",
+};
+
+/**
+ * Validate the picker-chosen mention list stored alongside the custom message,
+ * for the config's destination. Each entry must be `{ id, type, label }` with
+ * a well-formed id for its type: this is what makes server-side token
+ * substitution injection-proof. A Slack channel's label is its name without
+ * the "#"; @here, @channel and @all are labelled exactly "here", "channel"
+ * and "all".
+ *
+ * Mentions of another destination's kind (left behind when a file switches
+ * destination) are dropped, as are all mentions of an email config: neither
+ * can be sent. A kind no destination has is refused.
  *
  * @param {unknown} v
- * @returns {Array<{ id: string, type: "user" | "usergroup", label: string }>}
+ * @param {"slack" | "gchat" | "email"} [destination]
+ * @returns {import("./custom-note.js").Mention[]}
  */
-export function assertMentionList(v) {
+export function assertMentionList(v, destination = "slack") {
   if (v == null) return [];
   if (!Array.isArray(v) || v.length > MENTIONS_MAX) {
     throw new ValidationError(`Provide at most ${MENTIONS_MAX} mentions`);
   }
-  return v.map((entry) => {
+  /** @type {readonly string[]} */
+  const allowed = MENTION_TYPES[destination] ?? [];
+  /** @type {import("./custom-note.js").Mention[]} */
+  const out = [];
+  for (const entry of v) {
     const id = typeof entry?.id === "string" ? entry.id : "";
     const type = entry?.type;
     const label = typeof entry?.label === "string" ? entry.label.trim() : "";
-    if (type !== "user" && type !== "usergroup") {
-      throw new ValidationError("Mention type must be 'user' or 'usergroup'");
-    }
-    const idOk = type === "user" ? SLACK_USER_ID.test(id) : SLACK_USERGROUP_ID.test(id);
-    if (!idOk) throw new ValidationError(`Invalid Slack ${type} ID in mentions`);
+    const idOk = typeof type === "string" ? MENTION_ID_OK[type] : undefined;
+    if (!idOk) throw new ValidationError("Unknown mention type");
+    if (!allowed.includes(type)) continue;
+    if (!idOk(id)) throw new ValidationError(`Invalid ${type} ID in mentions`);
     if (!label || label.length > MENTION_LABEL_MAX) {
       throw new ValidationError(`Mention label required (max ${MENTION_LABEL_MAX} characters)`);
     }
-    return { id, type, label };
-  });
+    if (type === "special" && label !== id) {
+      throw new ValidationError(`@${id} must be labelled "${id}"`);
+    }
+    if (type === "gchat_all" && label !== "all") {
+      throw new ValidationError('@all must be labelled "all"');
+    }
+    out.push({ id, type: /** @type {import("./custom-note.js").MentionType} */ (type), label });
+  }
+  return out;
 }
 
 /**

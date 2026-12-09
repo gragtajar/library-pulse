@@ -45,6 +45,21 @@ describe("buildPublishEmail", () => {
     expect(m.text).toContain("Team note: ping @design <now> & co");
   });
 
+  it("links https:// addresses in the team note too, and only those", () => {
+    const m = buildPublishEmail({ file_name: "x", file_key: "k" }, "k", {
+      ...OPTS,
+      note: "Notes: https://x.example/n?a=1&b=2.\nOld http://legacy.example @design #ds",
+    });
+    const style = 'style="color:#0969da;word-break:break-all;"';
+    expect(m.html).toContain(
+      `Notes: <a href="https://x.example/n?a=1&amp;b=2" ${style}>https://x.example/n?a=1&amp;b=2</a>.<br>Old http://legacy.example @design #ds`,
+    );
+    expect(m.html).not.toContain('href="http://legacy');
+    expect(m.text).toContain(
+      "Team note: Notes: https://x.example/n?a=1&b=2.\nOld http://legacy.example @design #ds",
+    );
+  });
+
   it("links https:// addresses in the description, and only those", () => {
     const m = buildPublishEmail(
       {

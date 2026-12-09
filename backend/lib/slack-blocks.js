@@ -11,6 +11,7 @@
 import { escapeSlack } from "./escape.js";
 import { detailsFor, REMOVED_NOTE } from "./asset-details.js";
 import { linkSegments } from "./links.js";
+import { joinWithin, noteParts } from "./custom-note.js";
 
 const MAX_ITEMS_DISPLAY = 20;
 const MAX_DESCRIPTION_CHARS = 1500;
@@ -20,38 +21,55 @@ const MAX_THUMBNAILS = 10;
 const MAX_SECTION_CHARS = 2900;
 
 /**
- * Compose the team's custom note into mrkdwn: the free text is escapeSlack'd
- * (so it can never ping or inject), then each picker-chosen mention has its
- * "@label" occurrence swapped for the real Slack token — `<@U…>` for users,
- * `<!subteam^S…>` for user groups. Labels are matched longest-first so
- * "@design" never clobbers "@design-leads". A mention whose label was edited
- * out of the text simply doesn't ping — graceful degradation, never an error.
+ * Compose the team's custom note into mrkdwn (lib/custom-note.js splits it).
+ * Each mention picked in the plugin becomes the real Slack token: `<@U…>`
+ * for a person, `<!subteam^S…>` for a user group, `<#C…>` for a channel
+ * ("#label" in the text), `<!here>` / `<!channel>` for @here and @channel.
+ * Each https:// address becomes `<href|address as typed>`. Everything else is
+ * escapeSlack'd, so typed mention syntax can never ping or inject, and the
+ * section that shows the note sets `verbatim`, so Slack doesn't turn a typed
+ * "@here", "#name" or other address into a mention or link of its own.
+ * A mention whose text was edited out simply isn't sent.
  *
- * IDs are validated upstream (assertMentionList) — only well-formed U…/W…/S…
- * ids ever reach the token templates, so the un-escaped tokens are safe.
+ * IDs are validated upstream (assertMentionList): only well-formed Slack ids
+ * (and "here" / "channel") ever reach the token templates, so the tokens are
+ * safe un-escaped. A mention of a kind Slack doesn't have is shown as typed.
+ * The result stays within `maxChars` (Slack rejects a longer section).
  *
  * @param {string | null | undefined} text
- * @param {Array<{ id: string, type: "user" | "usergroup", label: string }> | null | undefined} mentions
+ * @param {import("./custom-note.js").Mention[] | null | undefined} mentions
+ * @param {number} [maxChars]
  * @returns {string | null} mrkdwn, or null when there is no note
  */
-export function composeCustomNote(text, mentions) {
-  if (typeof text !== "string" || text.trim().length === 0) return null;
-  let out = escapeSlack(text.trim());
-  const list = Array.isArray(mentions) ? [...mentions] : [];
-  list.sort((a, b) => (b.label?.length ?? 0) - (a.label?.length ?? 0));
-  for (const m of list) {
-    if (!m || typeof m.id !== "string" || typeof m.label !== "string") continue;
-    const token = m.type === "usergroup" ? `<!subteam^${m.id}>` : `<@${m.id}>`;
-    // The text was escaped, so search for the escaped form of "@label".
-    out = out.split(`@${escapeSlack(m.label)}`).join(token);
+export function composeCustomNote(text, mentions, maxChars = Infinity) {
+  const parts = noteParts(text, mentions);
+  if (!parts) return null;
+  return joinWithin(parts, slackNotePart, escapeSlack, maxChars);
+}
+
+/** @param {import("./custom-note.js").NotePart} part */
+function slackNotePart(part) {
+  if (part.href) return `<${escapeSlack(part.href)}|${escapeSlack(part.text)}>`;
+  const m = part.mention;
+  if (!m) return escapeSlack(part.text);
+  switch (m.type) {
+    case "user":
+      return `<@${m.id}>`;
+    case "usergroup":
+      return `<!subteam^${m.id}>`;
+    case "channel":
+      return `<#${m.id}>`;
+    case "special":
+      return m.id === "here" || m.id === "channel" ? `<!${m.id}>` : escapeSlack(part.text);
+    default:
+      return escapeSlack(part.text);
   }
-  return out;
 }
 
 /**
  * @param {Record<string, any>} payload
  * @param {string} fileKey
- * @param {{ text?: string | null, mentions?: Array<{ id: string, type: "user" | "usergroup", label: string }> } | null} [custom]
+ * @param {{ text?: string | null, mentions?: import("./custom-note.js").Mention[] } | null} [custom]
  * @param {import("./asset-details.js").AssetIndex | null} [assets]  thumbnails and links (figma-assets.js)
  */
 export function buildSlackBlocks(payload, fileKey, custom = null, assets = null) {
@@ -137,11 +155,13 @@ export function buildSlackBlocks(payload, fileKey, custom = null, assets = null)
   }
 
   // ── Team custom note (org-shared, set in the plugin; §custom-message) ──
-  const note = composeCustomNote(custom?.text, custom?.mentions);
+  // `verbatim`: only the mentions, channels and https:// links picked or
+  // typed in the plugin are links or pings (see composeCustomNote).
+  const note = composeCustomNote(custom?.text, custom?.mentions, MAX_SECTION_CHARS - 3);
   if (note) {
     blocks.push({
       type: "section",
-      text: { type: "mrkdwn", text: `💬 ${note}` },
+      text: { type: "mrkdwn", text: `💬 ${note}`, verbatim: true },
     });
   }
 
