@@ -430,7 +430,7 @@ The SES credentials use their own names on purpose. Vercel's function runtime ca
 
 10. **One destination per file.** A file notifies Slack, email or Google Chat, not several.
 
-11. **Vercel Hobby allows 12 functions per deployment**, and `backend/api/` has 8. Related endpoints share a function (`lib/dispatch.js`); a test guards the count.
+11. **Vercel Hobby allows 12 functions per deployment**, and `backend/api/` has 9. Related endpoints share a function (`lib/dispatch.js`); a test guards the count.
 
 12. **Google Chat before verification.** The two Chat scopes the sign-in asks for are classed sensitive by Google. Until Google verifies them, an app in production shows an "unverified app" warning and stops at 100 users for the project's lifetime; an app in Testing is limited to listed test users, whose grants expire after 7 days (the plugin then asks them to sign in with Google again).
 
@@ -457,7 +457,8 @@ library-pulse/
 │   │   ├── slack.js               /api/slack/channels, /api/slack/mentions
 │   │   ├── email.js               Links in emails: ?action=confirm | unsubscribe (GET page, POST acts)
 │   │   ├── webhook.js             Figma LIBRARY_PUBLISH receiver → Slack or email fan-out
-│   │   └── health.js              Health check
+│   │   ├── health.js              Health check
+│   │   └── keepalive.js           Daily database check, so Supabase's free plan doesn't pause it (cron)
 │   ├── lib/
 │   │   ├── dispatch.js            Several public paths on one Function (`?fn=`)
 │   │   ├── handlers/
