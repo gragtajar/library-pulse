@@ -40,6 +40,7 @@ const PUBLIC_PATHS = [
   "/api/email",
   "/api/webhook",
   "/api/health",
+  "/api/keepalive",
 ];
 
 /** Every .js file under backend/api, as Vercel sees them (it skips `_` and `.` names). */

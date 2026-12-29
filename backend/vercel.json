@@ -8,6 +8,7 @@
     "api/figma.js": { "maxDuration": 15 },
     "api/gchat.js": { "maxDuration": 15 },
     "api/health.js": { "maxDuration": 15 },
+    "api/keepalive.js": { "maxDuration": 15 },
     "api/slack.js": { "maxDuration": 15 },
     "api/webhook.js": { "maxDuration": 60 }
   },
@@ -28,8 +29,10 @@
     { "src": "/api/gchat/events", "dest": "/api/gchat.js?fn=events" },
     { "src": "/api/email", "dest": "/api/email.js" },
     { "src": "/api/webhook", "dest": "/api/webhook.js" },
-    { "src": "/api/health", "dest": "/api/health.js" }
+    { "src": "/api/health", "dest": "/api/health.js" },
+    { "src": "/api/keepalive", "dest": "/api/keepalive.js" }
   ],
+  "crons": [{ "path": "/api/keepalive", "schedule": "0 3 * * *" }],
   "headers": [
     {
       "source": "/api/(.*)",
